@@ -1,0 +1,39 @@
+name: evals
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "evals/**"
+      - "src/LlmMeter.Gateway/Pricing/pricing.json"
+      - ".github/workflows/evals.yml"
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14", "3.15"]
+    defaults:
+      run:
+        working-directory: evals
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: evals/pyproject.toml
+      - run: pip install -e '.[dev]'
+      - run: ruff check
+      - run: ruff format --check
+      - run: mypy
+      - run: pytest
+      - name: Demo run
+        run: llm-evals demo --judge
