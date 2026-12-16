@@ -1,0 +1,195 @@
+# Can a cheaper model triage our bug reports?
+#
+# Every report below is invented. Keep it that way in your own suites: do not paste real tickets
+# that contain names, email addresses, tokens or customer data.
+
+name = "bug-triage"
+description = "Sort developer bug reports by severity and area, as JSON a ticket system can read."
+feature = "evals"            # sent to the gateway as X-Meter-Feature, so budgets can apply to it
+
+baseline = "claude-sonnet-5-5"
+trials = 3                   # every case is asked this often per model, because answers vary
+max_output_tokens = 1000     # includes hidden reasoning tokens
+margin = 0.05                # a drop of up to 5 percentage points is acceptable
+min_cases = 20               # with fewer cases there is never a verdict
+
+system = """
+You triage bug reports for a web shop. Answer with one JSON object and nothing else:
+{"severity": "...", "area": "..."}
+
+severity
+- "blocker": users cannot log in, cannot pay, or lose data, and there is no workaround.
+- "major": a feature is broken or very slow, but there is a workaround or only some users are hit.
+- "minor": cosmetic, or a small annoyance that stops nobody.
+
+area
+- "auth": login, sessions, passwords, permissions.
+- "payments": checkout, cards, invoices, refunds.
+- "performance": correct but slow, or using too much memory.
+- "data": wrong, missing or duplicated records, imports and exports.
+- "ui": layout, text, styling, keyboard or screen reader problems.
+"""
+
+[[models]]
+id = "claude-sonnet-5-5"
+provider = "anthropic"
+params = { output_config = { effort = "low" } }
+
+[[models]]
+id = "claude-haiku-5-5"
+provider = "anthropic"
+params = { output_config = { effort = "low" } }
+
+[[models]]
+id = "gpt-6-luna"
+provider = "openai"
+params = { reasoning = { effort = "low" } }
+
+# Only used with --judge. See "The LLM judge" in the README before you trust it.
+[judge]
+id = "claude-opus-5-5"
+provider = "anthropic"
+params = { output_config = { effort = "low" } }
+criteria = """
+Prefer the answer whose severity and area a careful on-call engineer would choose for this report.
+If both choose the same severity and area, it is a tie.
+"""
+
+# These graders run on every case. `exact` compares with the same field of the case's `expected`.
+[[graders]]
+type = "json_schema"
+[graders.schema]
+type = "object"
+required = ["severity", "area"]
+additionalProperties = false
+[graders.schema.properties]
+severity = { enum = ["blocker", "major", "minor"] }
+area = { enum = ["auth", "payments", "performance", "data", "ui"] }
+
+[[graders]]
+type = "exact"
+field = "severity"
+
+[[graders]]
+type = "exact"
+field = "area"
+
+[[cases]]
+id = "login-500"
+input = "Since the 14:00 deploy POST /login returns 500 for every account. Nobody can sign in, not even admins. Rolling back the pods did not help."
+expected = { severity = "blocker", area = "auth" }
+
+[[cases]]
+id = "card-declined-all"
+input = "All card payments fail at the last step with 'provider_error'. We have had zero paid orders for 40 minutes. There is no other payment method enabled."
+expected = { severity = "blocker", area = "payments" }
+
+[[cases]]
+id = "orders-deleted"
+input = "The nightly cleanup job removed orders that were still open. 312 rows are gone from the orders table and the backup job had been failing for a week, so we cannot restore them."
+expected = { severity = "blocker", area = "data" }
+
+[[cases]]
+id = "button-misaligned"
+input = "On the profile page the Save button sits 4px lower than Cancel in Safari. Both still work."
+expected = { severity = "minor", area = "ui" }
+
+[[cases]]
+id = "search-slow"
+input = "Product search takes 9 to 12 seconds since we added the new filters. Results are right. Searching by category instead is still fast."
+expected = { severity = "major", area = "performance" }
+
+[[cases]]
+id = "export-missing-column"
+input = "The CSV export no longer includes the VAT column. Accounting copies the values by hand from the order page for now."
+expected = { severity = "major", area = "data" }
+
+[[cases]]
+id = "reset-mail-typo"
+input = "The password reset page says 'Pasword updated'. The reset itself works."
+expected = { severity = "minor", area = "ui" }
+
+[[cases]]
+id = "sso-one-tenant"
+input = "Single sign-on loops back to the login page for one customer who changed their identity provider. Their users can still sign in with email and password."
+expected = { severity = "major", area = "auth" }
+
+[[cases]]
+id = "refund-twice"
+input = "Clicking Refund twice quickly sends two refunds. Support now refunds in the provider's own console until this is fixed."
+expected = { severity = "major", area = "payments" }
+
+[[cases]]
+id = "dark-mode-contrast"
+input = "Placeholder text in dark mode is a bit hard to read in the newsletter field in the footer."
+expected = { severity = "minor", area = "ui" }
+
+[[cases]]
+id = "dashboard-memory"
+input = "Leaving the admin dashboard open makes the tab grow to 3 GB in about two hours, then it becomes unusable. Reloading the page fixes it for a while."
+expected = { severity = "major", area = "performance" }
+
+[[cases]]
+id = "duplicate-customers"
+input = "The import creates a second customer when the email has capital letters. We merge the duplicates by hand, about ten a day."
+expected = { severity = "major", area = "data" }
+
+[[cases]]
+id = "session-expired"
+input = "Every session ends the moment it is created, so users are thrown back to the sign-in form right after a correct password. Happens in all browsers and for everyone."
+expected = { severity = "blocker", area = "auth" }
+
+[[cases]]
+id = "invoice-pdf-some"
+input = "Invoice PDFs are empty for orders with more than 50 lines. Smaller orders are fine and the invoice can still be read on screen."
+expected = { severity = "major", area = "payments" }
+
+[[cases]]
+id = "modal-focus"
+input = "Keyboard focus stays behind the size-guide dialog when it opens. You can still reach the dialog with a few extra Tab presses and Escape closes it."
+expected = { severity = "minor", area = "ui" }
+
+[[cases]]
+id = "checkout-button-dead"
+input = "The Pay now button does nothing on any device since this morning. The console shows 'stripe is not defined'. Orders have stopped completely."
+expected = { severity = "blocker", area = "payments" }
+
+[[cases]]
+id = "role-not-applied"
+input = "Giving someone the Editor role has no effect until they log out and in again. After that the permissions are right."
+expected = { severity = "major", area = "auth" }
+
+[[cases]]
+id = "icon-blurry"
+input = "The cart icon looks slightly blurry on my 4K monitor at 125% zoom."
+expected = { severity = "minor", area = "ui" }
+
+[[cases]]
+id = "report-timeout"
+input = "The yearly sales report hits the 60 second timeout. Running it month by month works and the numbers add up, it just takes far too long."
+expected = { severity = "major", area = "performance" }
+
+[[cases]]
+id = "addresses-overwritten"
+input = "Saving a delivery address overwrites the addresses of all other customers in the same city. The old values are not logged anywhere and it is still happening."
+expected = { severity = "blocker", area = "data" }
+
+[[cases]]
+id = "date-format"
+input = "The order history shows 2026-03-04 while the rest of the site writes 4 March 2026. Not urgent, just inconsistent."
+expected = { severity = "minor", area = "ui" }
+
+[[cases]]
+id = "wrong-stock"
+input = "Stock counts for bundles are off by one after a return. The warehouse corrects them during the weekly count."
+expected = { severity = "major", area = "data" }
+
+[[cases]]
+id = "image-heavy-home"
+input = "The home page loads 18 MB of images and needs about 15 seconds on mobile data. Everything shows up in the end, but many visitors give up. Product pages are fine."
+expected = { severity = "major", area = "performance" }
+
+[[cases]]
+id = "two-factor-codes"
+input = "Two-factor codes from authenticator apps are rejected for everybody, and two-factor is mandatory. Backup codes are rejected as well, so no one gets in."
+expected = { severity = "blocker", area = "auth" }
