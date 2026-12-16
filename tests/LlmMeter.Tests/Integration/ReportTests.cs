@@ -113,4 +113,38 @@ public sealed class ReportTests(TestEnvironment environment) : IAsyncLifetime
         Assert.Equal(Enum.GetValues<Gateway.Provider>().Order(), meta.Providers.Select(p => p.Provider).Order());
         Assert.True(meta.UnpricedModelsAllowed); // These tests run in Development.
     }
+
+    [Fact]
+    public async Task Csv_export_lists_every_matching_request_and_leaves_unknown_costs_empty()
+    {
+        using var response = await _gateway.Admin.GetAsync("/api/reports/requests.csv?user=bob");
+        var lines = (await response.Content.ReadAsStringAsync()).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Equal("text/csv", response.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("attachment", response.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.StartsWith("started_at,id,app,user,feature,provider,", lines[0], StringComparison.Ordinal);
+        Assert.Equal(4, lines.Length); // Header and Bob's three requests, oldest first.
+
+        var columns = lines[0].Split(',');
+        string Field(int line, string column) => lines[line].Split(',')[Array.IndexOf(columns, column)];
+        Assert.Equal(("bob", "chat", "1"), (Field(1, "user"), Field(1, "feature"), Field(1, "cost_usd")));
+        Assert.Equal(("claude-imaginary", "Unpriced", ""), (Field(2, "requested_model"), Field(2, "pricing_status"), Field(2, "cost_usd")));
+        Assert.Equal(("UpstreamError", "0"), (Field(3, "outcome"), Field(3, "budget_charge_usd")));
+    }
+
+    [Fact]
+    public async Task Csv_export_needs_the_admin_key()
+    {
+        using var response = await _gateway.Client.GetAsync("/api/reports/requests.csv");
+
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("user-1", "user-1")]
+    [InlineData("=HYPERLINK(\"https://evil.example\")", "\"'=HYPERLINK(\"\"https://evil.example\"\")\"")]
+    [InlineData("+1", "\"'+1\"")]
+    [InlineData("a,b", "\"a,b\"")]
+    [InlineData("", "")]
+    public void Csv_text_is_quoted_and_never_runs_as_a_formula(string value, string expected) => Assert.Equal(expected, CsvExport.Text(value));
 }
