@@ -85,7 +85,7 @@ Add an app in the dashboard to get a gateway key. In the product, change the bas
 ```ts
 const openai = new OpenAI({ baseURL: 'https://meter.example.com/openai/v1', apiKey: process.env.METER_KEY })
 const zai = new OpenAI({ baseURL: 'https://meter.example.com/zai/api/paas/v4', apiKey: process.env.METER_KEY })
-const perplexity = new OpenAI({ baseURL: 'https://meter.example.com/perplexity', apiKey: process.env.METER_KEY })
+const perplexity = new Perplexity({ baseURL: 'https://meter.example.com/perplexity', apiKey: process.env.METER_KEY })
 const google = new GoogleGenAI({
   vertexai: true,
   apiKey: process.env.METER_KEY,
@@ -106,7 +106,7 @@ The two headers are optional, and calls without them show up as "not attributed"
 | OpenAI | Chat Completions, Responses, Embeddings; Moderations, recorded at $0 because [OpenAI does not charge for them](https://developers.openai.com/api/docs/guides/moderation) | Model list |
 | Anthropic | Messages | Model list, token counting |
 | Z.ai | Chat Completions | |
-| Perplexity | Sonar Chat Completions (`/chat/completions`, `/v1/sonar`), see [docs/perplexity.md](docs/perplexity.md) | |
+| Perplexity | Agent API (`/v1/agent`, `/v1/responses`) with its tool fees; Sonar Chat Completions (`/chat/completions`, `/v1/sonar`), which has no published price. See [docs/perplexity.md](docs/perplexity.md) | |
 | Google | `generateContent`, `streamGenerateContent` for Gemini on Vertex AI | `countTokens` |
 
 Everything else is refused, for example images, batches and background responses, because it would cost money without being counted.
@@ -133,7 +133,8 @@ Some details of Google's JavaScript SDK matter here:
 | `Proxy__Google__Location` | global | `global`, `us`, `eu` or a region |
 | `Proxy__RequestsPerMinutePerApp` | 600 | Rate limit for each app |
 | `Proxy__RejectUnpricedModels` | true, but false in Development | Refuse models that have no known price |
-| `Proxy__MaxReservedOutputTokens` | 2000 | Most output tokens a running request reserves in a budget |
+| `Proxy__MaxReservedOutputTokens` | 2000 | Most output tokens a running request reserves in a budget, per model call for agent runs |
+| `Proxy__MaxReservedAgentSteps` | 10 | Most steps of a Perplexity Agent API run that its budget reservation counts |
 | `Proxy__UpstreamIdleTimeout` | 00:10:00 | How long a provider may stay silent |
 | `Proxy__ShutdownDrain` | 00:05:00 | How long running responses may continue during shutdown. Long enough for a slow non-streaming completion, which has an unknown cost if it is cut off. The host waits 25 seconds more for the usage records, so give your orchestrator at least the sum (Compose: `stop_grace_period`) |
 
@@ -156,7 +157,7 @@ It puts quality, cost and latency side by side, stops at a hard cost limit, and 
                      └──► reports API ──► dashboard (admin key)
 ```
 
-**Cost.** Token counts come from the provider's own response. Prices live in [`pricing.json`](src/LlmMeter.Gateway/Pricing/pricing.json) with their source and the date they were checked. Announced price changes are in the file too and apply from their date. Each record keeps the prices it was calculated with, so a later price change does not alter history. Perplexity adds a fee per request that depends on the search context size; it is part of the reservation before the call and of the cost after it. When a provider states its own cost (Perplexity does), it is stored next to the calculated one for comparison but never used, because budgets need a price before the call.
+**Cost.** Token counts come from the provider's own response. Prices live in [`pricing.json`](src/LlmMeter.Gateway/Pricing/pricing.json) with their source and the date they were checked. Announced price changes are in the file too and apply from their date. Each record keeps the prices it was calculated with, so a later price change does not alter history. Perplexity's Agent API adds fees per tool call and for sandbox time; they are part of the reservation before the call and of the cost after it. When a provider states its own cost (Perplexity does), it is stored next to the calculated one for comparison but never used, because budgets need a price before the call.
 
 **Missing numbers are never shown as zero.** If a response breaks off, its usage is estimated and marked as such. If a cost is unknown, because the model has no price or no usage came back, a banner on every page says how many requests are missing from the total.
 
@@ -198,7 +199,8 @@ A good order for reading is `Program.cs`, then `MeteredProxy.cs`, then `BudgetLe
 - **Models without a price escape budgets if you allow them.** They are refused by default outside Development, and listed as having no price where they are allowed.
 - **Estimates are rough.** They come from the size of the text, so hidden reasoning tokens of an interrupted response are missed.
 - **Some charges are not metered.** These are fees for OpenAI's hosted tools, surcharges for OpenAI's regional processing, and the storage of Gemini context caches. For Gemini, writes to a cache have their own price on some models from 12 January 2027, but the response does not report them. Negotiated discounts and Anthropic's priority tier are counted at list price.
-- **Perplexity's Sonar models have no price.** Perplexity ended support for Sonar Chat Completions on 27 September 2026 and no longer publishes their prices, so they are refused outside Development until you add a price you trust. The Agent API (`/v1/agent`, `/v1/responses`) is not forwarded. See [docs/perplexity.md](docs/perplexity.md).
+- **Perplexity's Sonar models have no price.** Perplexity ended support for Sonar Chat Completions on 27 September 2026 and no longer publishes their prices, so they are refused outside Development until you add a price you trust. Use the Agent API instead.
+- **Agent runs are reserved by a rule, not a bound.** A Perplexity Agent API run chooses its own steps and tool calls. The reservation counts at most 10 steps with one call of each enabled tool per step, and the `high` effort level is refused outside Development because its model has no published price. See [docs/perplexity.md](docs/perplexity.md).
 - **Some requests have no known cost even with a known model.** Examples are audio on models that price it separately, web search on Z.ai, and grounding on Gemini 2.5. The dashboard points them out.
 - **Grounded Gemini requests look too expensive at first.** Google gives 5,000 free searches per month, which the gateway does not subtract.
 - **Prices are maintained by hand.** Compare the totals with your provider's invoice from time to time.
