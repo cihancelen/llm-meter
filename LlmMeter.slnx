@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/LlmMeter.Gateway/LlmMeter.Gateway.csproj" />
+    <Project Path="src/LlmMeter.MockUpstream/LlmMeter.MockUpstream.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/LlmMeter.Tests/LlmMeter.Tests.csproj" />
