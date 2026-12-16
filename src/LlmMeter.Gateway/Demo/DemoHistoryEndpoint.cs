@@ -37,7 +37,13 @@ public static class DemoHistoryEndpoint
                 UserId = call.User,
                 Feature = call.Feature,
                 Provider = call.Provider,
-                Endpoint = call.Provider == Provider.Anthropic ? "messages" : "chat.completions",
+                Endpoint = call.Provider switch
+                {
+                    Provider.Anthropic => "messages",
+                    Provider.Google => "generateContent",
+                    _ when call.Model.StartsWith("text-embedding-", StringComparison.Ordinal) => "embeddings",
+                    _ => "chat.completions",
+                },
                 RequestedModel = call.Model,
                 ServedModel = call.Model,
                 Streamed = true,

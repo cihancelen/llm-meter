@@ -49,6 +49,8 @@ public sealed class ReportTests(TestEnvironment environment) : IAsyncLifetime
     [InlineData("user=", 2)]
     [InlineData("feature=chat&user=ada", 2)]
     [InlineData("model=claude-imaginary", 0)]
+    [InlineData("provider=Anthropic", 6)]
+    [InlineData("provider=OpenAI", 0)]
     public async Task Filters_combine(string query, decimal expected) =>
         Assert.Equal(expected, (await GetAsync<SummaryResponse>($"/api/reports/summary?{query}")).CostUsd);
 
@@ -56,6 +58,7 @@ public sealed class ReportTests(TestEnvironment environment) : IAsyncLifetime
     [InlineData("User", "ada,,bob", "3,2,1")]
     [InlineData("Feature", "chat,search", "5,1")]
     [InlineData("Model", "claude-opus-5-5,claude-imaginary", "6,0")]
+    [InlineData("Provider", "Anthropic", "6")]
     public async Task Breakdowns_put_the_biggest_spender_first(string dimension, string keys, string costs)
     {
         var rows = await GetAsync<List<BreakdownRow>>($"/api/reports/breakdown?by={dimension}");
@@ -75,6 +78,15 @@ public sealed class ReportTests(TestEnvironment environment) : IAsyncLifetime
 
         Assert.Equal(expected, series.Points.Count);
         Assert.Equal(6m, series.Points.Sum(p => p.CostUsd));
+        Assert.Equal(1, series.Points.Sum(p => p.UnknownCostRequests));
+    }
+
+    [Fact]
+    public async Task Requests_with_an_unknown_cost_can_be_listed()
+    {
+        var rows = await GetAsync<List<RequestRow>>("/api/reports/requests?unknownCost=true");
+
+        Assert.Equal("claude-imaginary", Assert.Single(rows).Model);
     }
 
     [Fact]
@@ -91,10 +103,12 @@ public sealed class ReportTests(TestEnvironment environment) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Meta_shows_that_the_provider_is_not_the_real_one()
+    public async Task Meta_warns_about_the_mock_provider_and_about_unpriced_models()
     {
         var meta = await GetAsync<MetaResponse>("/api/meta");
 
         Assert.All(meta.Providers, p => Assert.True(p is { HasKey: true, IsOfficial: false, PricedModels: > 0 }));
+        Assert.Equal(Enum.GetValues<Gateway.Provider>().Order(), meta.Providers.Select(p => p.Provider).Order());
+        Assert.True(meta.UnpricedModelsAllowed); // These tests run in Development.
     }
 }
