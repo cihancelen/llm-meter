@@ -2,6 +2,8 @@ using System.Text.Json.Serialization;
 using LlmMeter.Gateway.Apps;
 using LlmMeter.Gateway.Budgets;
 using LlmMeter.Gateway.Data;
+using LlmMeter.Gateway.Pricing;
+using LlmMeter.Gateway.Proxy;
 using LlmMeter.Gateway.Security;
 using LlmMeter.Gateway.Usage;
 using Microsoft.AspNetCore.Authentication;
@@ -18,14 +20,24 @@ services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converter
 services.AddProblemDetails();
 
 services.AddSingleton(TimeProvider.System);
+services.AddSingleton(PriceBook.Load(Path.Combine(AppContext.BaseDirectory, "Pricing", "pricing.json")));
 services.AddSingleton<AppDirectory>();
 services.AddSingleton<BudgetLedger>();
 services.AddSingleton<UsageRecorder>();
 services.AddHostedService(provider => provider.GetRequiredService<UsageRecorder>());
 
+services.AddProxy(builder.Configuration);
+
+// Long enough for running responses to drain (ProxyOptions.ShutdownDrain) and the usage queue to be written after that.
+services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(45));
+
 services.AddAuthentication()
+    .AddScheme<AuthenticationSchemeOptions, GatewayKeyAuthentication>(GatewayKeyAuthentication.SchemeName, null)
     .AddScheme<AuthenticationSchemeOptions, AdminKeyAuthentication>(AdminKeyAuthentication.SchemeName, null);
 services.AddAuthorizationBuilder()
+    .AddPolicy(GatewayKeyAuthentication.SchemeName, policy => policy
+        .AddAuthenticationSchemes(GatewayKeyAuthentication.SchemeName)
+        .RequireAuthenticatedUser())
     .AddPolicy(AdminKeyAuthentication.SchemeName, policy => policy
         .AddAuthenticationSchemes(AdminKeyAuthentication.SchemeName)
         .RequireAuthenticatedUser());
@@ -39,8 +51,11 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 app.MapGet("/healthz", () => "ok");
+
+app.MapProxy();
 
 var admin = app.MapGroup("/api").RequireAuthorization(AdminKeyAuthentication.SchemeName);
 admin.MapAppEndpoints();

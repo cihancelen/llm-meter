@@ -1,0 +1,79 @@
+using System.Collections.Frozen;
+using System.Net.Http.Headers;
+using LlmMeter.Gateway.Security;
+using LlmMeter.Gateway.Usage;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
+
+namespace LlmMeter.Gateway.Proxy;
+
+/// <summary>Sends a request on to the provider with the client's headers and the provider's key.</summary>
+public sealed class UpstreamClient(IHttpClientFactory httpClientFactory, IOptions<ProxyOptions> options)
+{
+    public const string HttpClientName = "upstream";
+
+    // Hop-by-hop headers describe one connection, not the message (RFC 9110, section 7.6.1).
+    private static readonly string[] HopByHop =
+        ["Connection", "Keep-Alive", "Proxy-Connection", "Proxy-Authenticate", "Proxy-Authorization", "TE", "Trailer", "Transfer-Encoding", "Upgrade"];
+
+    private static readonly FrozenSet<string> DroppedFromRequest = HopByHop
+        .Concat([
+            "Host", "Content-Length", "Expect", "Cookie", "Authorization", GatewayKeyAuthentication.ApiKeyHeader,
+            "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto",
+            Attribution.UserHeader, Attribution.FeatureHeader,
+
+            // Without it the provider answers uncompressed, so usage can be read from the same bytes the client gets.
+            "Accept-Encoding",
+        ])
+        .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenSet<string> DroppedFromResponse = HopByHop.Append("Set-Cookie").ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    public bool IsConfigured(Provider provider) =>
+        options.Value.Providers.TryGetValue(provider, out var upstream) && !string.IsNullOrEmpty(upstream.ApiKey);
+
+    /// <summary>Returns as soon as the response headers are in; the body is still on its way.</summary>
+    public async Task<HttpResponseMessage> SendAsync(
+        HttpRequest source, Provider provider, string path, ReadOnlyMemory<byte>? body, CancellationToken cancellationToken)
+    {
+        var upstream = options.Value.Providers[provider];
+        var target = upstream.BaseUrl.AbsoluteUri.TrimEnd('/') + path + source.QueryString;
+        using var request = new HttpRequestMessage(new HttpMethod(source.Method), target)
+        {
+            Content = body is { } bytes ? new ReadOnlyMemoryContent(bytes) : null,
+        };
+
+        var nominated = source.Headers.Connection.SelectMany(value => value?.Split(',', StringSplitOptions.TrimEntries) ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, values) in source.Headers)
+        {
+            if (!DroppedFromRequest.Contains(name) && !nominated.Contains(name)
+                && !request.Headers.TryAddWithoutValidation(name, (IEnumerable<string?>)values))
+            {
+                request.Content?.Headers.TryAddWithoutValidation(name, (IEnumerable<string?>)values);
+            }
+        }
+
+        if (provider == Provider.Anthropic)
+        {
+            request.Headers.Add(GatewayKeyAuthentication.ApiKeyHeader, upstream.ApiKey);
+        }
+        else
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", upstream.ApiKey);
+        }
+
+        return await httpClientFactory.CreateClient(HttpClientName).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+    }
+
+    public static void CopyHead(HttpResponseMessage source, HttpResponse target)
+    {
+        target.StatusCode = (int)source.StatusCode;
+        foreach (var (name, values) in source.Headers.Concat(source.Content.Headers))
+        {
+            if (!DroppedFromResponse.Contains(name))
+            {
+                target.Headers[name] = new StringValues([.. values]);
+            }
+        }
+    }
+}

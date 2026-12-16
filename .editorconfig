@@ -20,3 +20,5 @@ generated_code = true
 [tests/**.cs]
 # Underscores separate the scenario from the expectation in test names.
 dotnet_diagnostic.CA1707.severity = none
+# Every wait in these tests has its own deadline, so passing the test's token everywhere adds only noise.
+dotnet_diagnostic.xUnit1051.severity = none

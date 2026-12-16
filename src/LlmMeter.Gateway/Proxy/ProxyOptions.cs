@@ -1,0 +1,36 @@
+namespace LlmMeter.Gateway.Proxy;
+
+public sealed class UpstreamOptions
+{
+    public required Uri BaseUrl { get; init; }
+
+    /// <summary>Comes from the environment or user secrets. Sent to the provider and nowhere else.</summary>
+    public string? ApiKey { get; init; }
+}
+
+public sealed class ProxyOptions
+{
+    public const string Section = "Proxy";
+
+    public Dictionary<Provider, UpstreamOptions> Providers { get; init; } = [];
+
+    public int RequestsPerMinutePerApp { get; init; } = 600;
+
+    /// <summary>
+    /// Upper bound for the output part of a budget reservation. Clients often send a max_tokens far above
+    /// what they use, and reserving all of it would let one request lock a user's whole budget.
+    /// </summary>
+    public int MaxReservedOutputTokens { get; init; } = 2_000;
+
+    /// <summary>
+    /// Refuse models without a known price. Off by default so a newly released model does not break
+    /// clients, but budgets cannot see what such a model costs.
+    /// </summary>
+    public bool RejectUnpricedModels { get; init; }
+
+    /// <summary>How long the provider may stay silent. Non-streaming answers can take minutes.</summary>
+    public TimeSpan UpstreamIdleTimeout { get; init; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>How long running responses may continue after shutdown was requested.</summary>
+    public TimeSpan ShutdownDrain { get; init; } = TimeSpan.FromSeconds(20);
+}
