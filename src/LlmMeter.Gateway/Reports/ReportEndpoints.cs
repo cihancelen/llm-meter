@@ -14,7 +14,7 @@ public sealed record SummaryResponse(
     decimal CostUsd, decimal EstimatedUsd, int Requests, int EstimatedRequests, int UnknownCostRequests, int UnpricedRequests,
     int FailedRequests, int BlockedRequests, long InputTokens, long CachedInputTokens, long OutputTokens);
 
-public sealed record SpendPoint(DateTimeOffset Start, decimal CostUsd, int Requests, int BlockedRequests);
+public sealed record SpendPoint(DateTimeOffset Start, decimal CostUsd, int Requests, int UnknownCostRequests, int BlockedRequests);
 
 public sealed record TimeSeriesResponse(bool Hourly, IReadOnlyList<SpendPoint> Points);
 
@@ -23,6 +23,7 @@ public enum BreakdownDimension
     User,
     Feature,
     Model,
+    Provider,
 }
 
 /// <param name="Key">Null for requests that were sent without the header.</param>
@@ -37,7 +38,8 @@ public sealed record RequestRow(
 
 public sealed record ProviderStatus(Provider Provider, bool HasKey, bool IsOfficial, string Host, string PriceSourceUrl, DateOnly PricesCheckedOn, int PricedModels);
 
-public sealed record MetaResponse(string PricingVersion, IReadOnlyList<ProviderStatus> Providers);
+/// <param name="UnpricedModelsAllowed">True if requests to models without a price are forwarded, which leaves gaps in every total.</param>
+public sealed record MetaResponse(string PricingVersion, bool UnpricedModelsAllowed, IReadOnlyList<ProviderStatus> Providers);
 
 public static class ReportEndpoints
 {
@@ -86,6 +88,7 @@ public static class ReportEndpoints
                 g.Key.Hour,
                 Cost = g.Sum(r => r.CostUsd) ?? 0m,
                 Requests = g.Count(r => r.Outcome != RequestOutcome.BudgetBlocked),
+                Unknown = g.Count(r => r.CostUsd == null),
                 Blocked = g.Count(r => r.Outcome == RequestOutcome.BudgetBlocked),
             })
             .ToDictionaryAsync(x => new DateTimeOffset(x.Day, TimeSpan.Zero).AddHours(x.Hour), cancellationToken);
@@ -96,7 +99,7 @@ public static class ReportEndpoints
         for (var start = filter.From(now); start <= now; start += step)
         {
             var bucket = buckets.GetValueOrDefault(start);
-            points.Add(new SpendPoint(start, bucket?.Cost ?? 0m, bucket?.Requests ?? 0, bucket?.Blocked ?? 0));
+            points.Add(new SpendPoint(start, bucket?.Cost ?? 0m, bucket?.Requests ?? 0, bucket?.Unknown ?? 0, bucket?.Blocked ?? 0));
         }
 
         return new TimeSeriesResponse(filter.IsHourly, points);
@@ -108,8 +111,11 @@ public static class ReportEndpoints
         // The same user id in two apps can be two people, so users and features are grouped per app.
         var grouped = filter.Apply(db.UsageRecords, clock.GetUtcNow()).GroupBy(r => new
         {
-            AppId = by == BreakdownDimension.Model ? null : (Guid?)r.AppId,
-            Key = by == BreakdownDimension.User ? r.UserId : by == BreakdownDimension.Feature ? r.Feature : r.ServedModel ?? r.RequestedModel,
+            AppId = by == BreakdownDimension.User || by == BreakdownDimension.Feature ? (Guid?)r.AppId : null,
+            Key = by == BreakdownDimension.User ? r.UserId
+                : by == BreakdownDimension.Feature ? r.Feature
+                : by == BreakdownDimension.Provider ? r.Provider.ToString()
+                : r.ServedModel ?? r.RequestedModel,
         });
         return await grouped
             .Select(g => new
@@ -148,8 +154,9 @@ public static class ReportEndpoints
             .ToListAsync(cancellationToken);
     }
 
-    private static MetaResponse Meta(PriceBook prices, UpstreamClient upstream) => new(
+    private static MetaResponse Meta(PriceBook prices, UpstreamClient upstream, IOptions<ProxyOptions> options) => new(
         prices.File.Version,
+        options.Value.RejectUnpricedModels == false,
         [.. prices.File.Providers.Select(p =>
         {
             var host = upstream.BaseUrl(p.Provider).Host;

@@ -10,6 +10,7 @@ using LlmMeter.Gateway.Security;
 using LlmMeter.Gateway.Usage;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 var services = builder.Services;
@@ -47,6 +48,11 @@ services.AddAuthorizationBuilder()
 var app = builder.Build();
 
 AdminKeyAuthentication.EnsureConfigured(app.Configuration, app.Environment);
+if (app.Services.GetRequiredService<IOptions<ProxyOptions>>().Value.RejectUnpricedModels == false)
+{
+    app.Logger.LogWarning("Models without a price are allowed. Their cost is missing from every total and from budgets. Set Proxy:RejectUnpricedModels to true to refuse them.");
+}
+
 await LoadStateAsync(app.Services, app.Lifetime.ApplicationStopping);
 
 app.UseExceptionHandler();
