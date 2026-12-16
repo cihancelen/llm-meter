@@ -237,11 +237,11 @@ Checked in December 2026. All of these are larger projects; pick them when their
 | [LiteLLM](https://github.com/BerriAI/litellm) | Python SDK and proxy for 100+ providers; MIT, with paid enterprise parts | Per key, user, team, end user, tag and model | You need many providers, routing, fallbacks and an established ecosystem |
 | [Portkey](https://github.com/Portkey-AI/gateway) | AI gateway with routing, guardrails and observability; MIT gateway, now part of Palo Alto Networks | USD limits on virtual keys | You need enterprise security and governance features |
 | [Helicone](https://github.com/Helicone/helicone) | Observability platform and gateway; Apache-2.0, self-hostable | Cost-based rate limits by user or property | You already use it; its maintenance status changed in 2026, so check it first |
-| [Langfuse](https://github.com/langfuse/langfuse) | Tracing, evaluations, prompt management and cost analytics; MIT core | No, it tracks and alerts | You want to understand and improve your LLM calls rather than limit them |
+| [Langfuse](https://github.com/langfuse/langfuse) | Tracing, evaluations, prompt management and cost analytics, plus an AI gateway in public beta; MIT core | Per [gateway key, user and organisation](https://langfuse.com/docs/gateway/features/budgets) (beta) | You want to understand and improve your LLM calls, not only limit them |
 | [OpenRouter](https://openrouter.ai) | Hosted marketplace: one API and key for hundreds of models | Credit limits per key | You want many models without running anything, and accept its fee and a third party in the data path |
 | [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) | Hosted gateway with fallbacks and bring-your-own-key | Team, project, key and member budgets | You already deploy on Vercel or use the AI SDK |
 
-What LLM Meter does differently: budgets per end user and per feature, set by two headers; a reservation before each call, so parallel requests cannot all slip past a limit; prices from a file with a source and a date, with unknown costs shown as unknown; no prompt storage; one .NET process and Postgres.
+What LLM Meter focuses on: budgets per end user and per feature, set by two headers (LiteLLM can do similar with end users and tags); a reservation before each call, so parallel requests cannot all slip past a limit; prices from a file with a source and a date, with unknown costs shown as unknown; no prompt storage; one .NET process and Postgres.
 
 ## Roadmap
 
