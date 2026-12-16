@@ -4,7 +4,9 @@ using System.Text;
 using System.Text.Json;
 using LlmMeter.Gateway.Alerts;
 using LlmMeter.Gateway.Budgets;
+using LlmMeter.Gateway.Data;
 using LlmMeter.MockUpstream;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace LlmMeter.Tests.Integration;
@@ -111,5 +113,31 @@ public sealed class AlertTests(TestEnvironment environment) : IAsyncLifetime
         await CheckAsync(_gateway);
 
         Assert.Equal(3, (await CallsAsync()).Length);
+    }
+
+    [Fact]
+    public async Task An_alert_is_still_sent_after_the_database_was_unavailable()
+    {
+        var app = await _gateway.CreateAppAsync();
+        await _gateway.CreateBudgetAsync(app.App.Id, BudgetScope.App, limit: 0.01m);
+        await SpendAsync(_gateway, app.Key, 1);
+
+        await RenameAlertsTableAsync("budget_alerts", "budget_alerts_away");
+        await Assert.ThrowsAnyAsync<Exception>(() => CheckAsync(_gateway));
+        Assert.Empty(await CallsAsync());
+
+        await RenameAlertsTableAsync("budget_alerts_away", "budget_alerts");
+        await CheckAsync(_gateway);
+        await CheckAsync(_gateway);
+        Assert.Single(await CallsAsync());
+    }
+
+    /// <summary>Makes every query for alerts fail, as a database that cannot be reached would.</summary>
+    private async Task RenameAlertsTableAsync(string from, string to)
+    {
+        await using var db = await _gateway.Services.GetRequiredService<IDbContextFactory<MeterDbContext>>().CreateDbContextAsync();
+#pragma warning disable EF1002 // Constant names from this class.
+        await db.Database.ExecuteSqlRawAsync($"ALTER TABLE {from} RENAME TO {to}");
+#pragma warning restore EF1002
     }
 }
