@@ -24,7 +24,15 @@ public sealed record PriceQuote(PricingStatus Status, decimal? CostUsd, PriceSna
 }
 
 /// <summary>Stored with every request so a later price change never rewrites history.</summary>
-public sealed record PriceSnapshot(string PricingVersion, string SourceUrl, IReadOnlyList<PricedCall> Calls, decimal WebSearchUsd);
+/// <param name="RequestFeeUsd">A flat fee per request, which Perplexity charges by search context size.</param>
+/// <param name="SearchContext">The search context size the request fee was charged for.</param>
+public sealed record PriceSnapshot(
+    string PricingVersion,
+    string SourceUrl,
+    IReadOnlyList<PricedCall> Calls,
+    decimal WebSearchUsd,
+    decimal RequestFeeUsd = 0m,
+    string? SearchContext = null);
 
 public sealed record PricedCall(
     string Model,
@@ -82,6 +90,8 @@ public sealed partial class PriceBook
         var calls = new List<PricedCall>(usage.Calls.Count);
         var source = _providers[provider];
         var webSearchPrice = source.WebSearchPerThousand;
+        var requestFee = 0m;
+        string? searchContext = null;
         foreach (var call in usage.Calls)
         {
             if (!TryFindRates(provider, call, usage.Tier, DateOnly.FromDateTime(at.UtcDateTime), out var match, out var reason))
@@ -92,6 +102,19 @@ public sealed partial class PriceBook
             if (usage.HasAudioInput && !match.Model.AudioInputAtTextRate)
             {
                 return PriceQuote.Unpriced("Audio input has a separate price that is not in the price file.");
+            }
+
+            if (match.Model.RequestFeePerThousand is { } fees)
+            {
+                searchContext = usage.SearchContext ?? match.Model.DefaultSearchContext;
+                if (searchContext is null || !fees.TryGetValue(searchContext, out var fee))
+                {
+                    return PriceQuote.Unpriced(searchContext is null
+                        ? $"Model '{match.Model.Id}' charges a request fee by search context size, and the size is not known."
+                        : $"No request fee for search context size '{searchContext}' of model '{match.Model.Id}'.");
+                }
+
+                requestFee += fee / 1000m;
             }
 
             webSearchPrice = match.Model.WebSearchPerThousand ?? webSearchPrice;
@@ -107,8 +130,8 @@ public sealed partial class PriceBook
         }
 
         var webSearch = usage.WebSearches * (webSearchPrice ?? 0m) / 1000m;
-        var snapshot = new PriceSnapshot(File.Version, source.SourceUrl, calls, webSearch);
-        return new PriceQuote(PricingStatus.Priced, calls.Sum(c => c.CostUsd) + webSearch, snapshot, null);
+        var snapshot = new PriceSnapshot(File.Version, source.SourceUrl, calls, webSearch, requestFee, searchContext);
+        return new PriceQuote(PricingStatus.Priced, calls.Sum(c => c.CostUsd) + webSearch + requestFee, snapshot, null);
     }
 
     public static decimal CostOf(TokenCounts tokens, TokenRates rates) =>

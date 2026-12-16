@@ -14,6 +14,13 @@ public sealed record ProviderPrices(
 /// <param name="UsInferenceMultiplier">Applied when Anthropic ran the model in the US only.</param>
 /// <param name="NonGlobalMultiplier">Applied when Google ran the model in a region instead of the global endpoint.</param>
 /// <param name="WebSearchPerThousand">Overrides the provider's price for models with a price of their own.</param>
+/// <param name="RequestFeePerThousand">
+/// A fee per 1,000 requests by search context size ("low", "medium", "high"), charged on top of tokens.
+/// </param>
+/// <param name="DefaultSearchContext">
+/// The size the provider uses when a request names none. Leave it out unless the provider documents it: a
+/// request without a size then has no price, rather than a guessed one.
+/// </param>
 /// <param name="AudioInputAtTextRate">True if the provider lists one input price for text and audio. Otherwise audio has no price here.</param>
 /// <param name="Scheduled">Announced price changes, so an introductory price ends on time even if nobody updates this file.</param>
 public sealed record ModelPrices(
@@ -21,6 +28,8 @@ public sealed record ModelPrices(
     decimal? UsInferenceMultiplier,
     decimal? NonGlobalMultiplier,
     decimal? WebSearchPerThousand,
+    IReadOnlyDictionary<string, decimal>? RequestFeePerThousand,
+    string? DefaultSearchContext,
     bool AudioInputAtTextRate,
     IReadOnlyDictionary<string, TierPrices> Tiers,
     IReadOnlyList<ScheduledPrices>? Scheduled)
