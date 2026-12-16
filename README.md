@@ -132,7 +132,7 @@ Some details of Google's JavaScript SDK matter here:
 | `Proxy__RejectUnpricedModels` | true, but false in Development | Refuse models that have no known price |
 | `Proxy__MaxReservedOutputTokens` | 2000 | Most output tokens a running request reserves in a budget |
 | `Proxy__UpstreamIdleTimeout` | 00:10:00 | How long a provider may stay silent |
-| `Proxy__ShutdownDrain` | 00:00:20 | How long running responses may continue during shutdown |
+| `Proxy__ShutdownDrain` | 00:05:00 | How long running responses may continue during shutdown. Long enough for a slow non-streaming completion, which has an unknown cost if it is cut off. The host waits 25 seconds more for the usage records, so give your orchestrator at least the sum (Compose: `stop_grace_period`) |
 
 ## Compare models before switching
 

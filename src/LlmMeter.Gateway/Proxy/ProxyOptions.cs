@@ -31,6 +31,13 @@ public sealed class ProxyOptions
     /// <summary>How long the provider may stay silent. Non-streaming answers can take minutes.</summary>
     public TimeSpan UpstreamIdleTimeout { get; init; } = TimeSpan.FromMinutes(10);
 
-    /// <summary>How long running responses may continue after shutdown was requested.</summary>
-    public TimeSpan ShutdownDrain { get; init; } = TimeSpan.FromSeconds(20);
+    /// <summary>
+    /// How long running responses may continue after shutdown was requested. A non-streaming answer that is cut
+    /// off has an unknown cost although the provider bills it, so this is as long as a slow completion can take
+    /// (serverless callers often allow 300 seconds). Shutdown waits only for requests that are still running.
+    /// </summary>
+    public TimeSpan ShutdownDrain { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Time after the drain for writing the queued usage records.</summary>
+    public static readonly TimeSpan RecordFlushAllowance = TimeSpan.FromSeconds(25);
 }

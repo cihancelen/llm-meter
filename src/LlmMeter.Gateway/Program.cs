@@ -35,7 +35,8 @@ services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("postgres", timeout: Ti
 services.AddProxy(builder.Configuration);
 
 // Long enough for running responses to drain (ProxyOptions.ShutdownDrain) and the usage queue to be written after that.
-services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(45));
+services.AddOptions<HostOptions>().Configure<IOptions<ProxyOptions>>((host, proxy) =>
+    host.ShutdownTimeout = proxy.Value.ShutdownDrain + ProxyOptions.RecordFlushAllowance);
 
 services.AddAuthentication()
     .AddScheme<AuthenticationSchemeOptions, GatewayKeyAuthentication>(GatewayKeyAuthentication.SchemeName, null)
