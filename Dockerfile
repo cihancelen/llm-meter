@@ -23,7 +23,7 @@ RUN dotnet publish src/LlmMeter.Gateway -c Release --no-restore -p:UseAppHost=fa
  && dotnet publish src/LlmMeter.MockUpstream -c Release --no-restore -p:UseAppHost=false -o /out/mock
 
 # The base image listens on 8080 and brings an unprivileged user, whose id is in APP_UID.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-alpine AS runtime
 WORKDIR /app
 USER $APP_UID
 EXPOSE 8080
