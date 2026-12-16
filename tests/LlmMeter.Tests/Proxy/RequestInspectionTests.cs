@@ -80,4 +80,12 @@ public class RequestInspectionTests
 
         Assert.InRange(Read($$"""{"input":[{{ids}}],"model":"m"}""")!.EstimateInputTokens(4), 200_000, 200_050);
     }
+
+    [Theory]
+    [InlineData("""{"model":"sonar","web_search_options":{"search_type":"fast","search_context_size":"high"},"messages":[]}""", "high")]
+    [InlineData("""{"model":"sonar","web_search_options":{},"messages":[{"web_search_options":{"search_context_size":"low"}}]}""", null)]
+    [InlineData("""{"model":"sonar","web_search_options":{"search_context_size":3}}""", null)]
+    [InlineData("""{"model":"sonar"}""", null)]
+    public void Reads_the_search_context_size_from_the_root_only(string json, string? expected) =>
+        Assert.Equal(expected, Read(json)!.SearchContextSize);
 }

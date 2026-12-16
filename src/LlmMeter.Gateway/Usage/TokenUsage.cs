@@ -39,6 +39,9 @@ public sealed record ProviderUsage(IReadOnlyList<ModelCall> Calls)
 
     public int WebSearches { get; init; }
 
+    /// <summary>How much web content Perplexity retrieved: "low", "medium" or "high". Its request fee depends on it.</summary>
+    public string? SearchContext { get; init; }
+
     /// <summary>Served from a region rather than Google's global endpoint, which costs extra for newer models.</summary>
     public bool NonGlobal { get; init; }
 
@@ -46,6 +49,9 @@ public sealed record ProviderUsage(IReadOnlyList<ModelCall> Calls)
 
     /// <summary>The model produced audio or images, which have prices the price book does not carry.</summary>
     public bool HasMediaOutput { get; init; }
+
+    /// <summary>The cost the provider itself stated in the response. Recorded and compared, never used as the price.</summary>
+    public decimal? ReportedCostUsd { get; init; }
 
     /// <summary>Something was billed on top of the tokens that has no price here. The whole cost is then unknown.</summary>
     public string? UnpricedExtra { get; init; }

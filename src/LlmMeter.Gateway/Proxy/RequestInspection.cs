@@ -36,6 +36,9 @@ public sealed class RequestInspection
 
     public long? MaxOutputTokens { get; private set; }
 
+    /// <summary>Perplexity's <c>web_search_options.search_context_size</c>, which decides its request fee.</summary>
+    public string? SearchContextSize { get; private set; }
+
     /// <returns>Null if the body is not a JSON object in UTF-8.</returns>
     public static RequestInspection? Read(ReadOnlyMemory<byte> body)
     {
@@ -145,6 +148,31 @@ public sealed class RequestInspection
         else if (reader.ValueTextEquals("stream_options"u8))
         {
             ReadStreamOptions(ref reader);
+        }
+        else if (reader.ValueTextEquals("web_search_options"u8))
+        {
+            ReadWebSearchOptions(ref reader);
+        }
+    }
+
+    private void ReadWebSearchOptions(ref Utf8JsonReader reader)
+    {
+        reader.Read();
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            return;
+        }
+
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            var isSize = reader.ValueTextEquals("search_context_size"u8);
+            reader.Read();
+            if (isSize && reader.TokenType == JsonTokenType.String && reader.ValueSpan.Length <= 16)
+            {
+                SearchContextSize = reader.GetString();
+            }
+
+            reader.Skip();
         }
     }
 
