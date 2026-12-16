@@ -491,3 +491,6 @@ dist/
 
 # Built dashboard, produced by `pnpm build` in dashboard/
 src/LlmMeter.Gateway/wwwroot/
+
+# Playwright
+playwright-report/
