@@ -9,7 +9,7 @@ COPY dashboard/ ./
 # Writes to ../src/LlmMeter.Gateway/wwwroot.
 RUN pnpm build
 
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0-alpine AS build
 WORKDIR /repo
 # Restoring before copying the code keeps the packages in a layer that survives code changes.
 COPY global.json .editorconfig Directory.Build.props Directory.Packages.props ./
