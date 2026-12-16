@@ -81,3 +81,6 @@ public sealed class CaptureStore
 }
 
 public sealed record Capture(string Path, IReadOnlyDictionary<string, string> Headers, string Body, bool Aborted);
+
+/// <summary>A call to the mock's webhook receiver.</summary>
+public sealed record WebhookCall(string Body, string Signature);

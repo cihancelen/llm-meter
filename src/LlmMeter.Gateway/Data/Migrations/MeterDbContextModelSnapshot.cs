@@ -22,6 +22,53 @@ namespace LlmMeter.Gateway.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("LlmMeter.Gateway.Alerts.BudgetAlert", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("budget_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("DeliveredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delivered_at");
+
+                    b.Property<DateOnly>("PeriodStart")
+                        .HasColumnType("date")
+                        .HasColumnName("period_start");
+
+                    b.Property<decimal>("SpentUsd")
+                        .HasPrecision(20, 12)
+                        .HasColumnType("numeric(20,12)")
+                        .HasColumnName("spent_usd");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("subject");
+
+                    b.Property<int>("ThresholdPercent")
+                        .HasColumnType("integer")
+                        .HasColumnName("threshold_percent");
+
+                    b.HasKey("Id")
+                        .HasName("pk_budget_alerts");
+
+                    b.HasIndex("BudgetId", "Subject", "PeriodStart", "ThresholdPercent")
+                        .IsUnique()
+                        .HasDatabaseName("ix_budget_alerts_budget_id_subject_period_start_threshold_perc");
+
+                    b.ToTable("budget_alerts", (string)null);
+                });
+
             modelBuilder.Entity("LlmMeter.Gateway.Apps.ClientApp", b =>
                 {
                     b.Property<Guid>("Id")
@@ -255,6 +302,16 @@ namespace LlmMeter.Gateway.Data.Migrations
                         .HasDatabaseName("ix_usage_records_app_id_started_at");
 
                     b.ToTable("usage_records", (string)null);
+                });
+
+            modelBuilder.Entity("LlmMeter.Gateway.Alerts.BudgetAlert", b =>
+                {
+                    b.HasOne("LlmMeter.Gateway.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_budget_alerts_budgets_budget_id");
                 });
 
             modelBuilder.Entity("LlmMeter.Gateway.Budgets.Budget", b =>

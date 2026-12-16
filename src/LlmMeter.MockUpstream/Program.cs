@@ -28,6 +28,17 @@ app.MapGet("/openai/v1/models", () => new { @object = "list", data = new[] { new
 app.MapGet("/anthropic/v1/models", () => new { data = new[] { new { id = "claude-haiku-5-5", type = "model" } }, has_more = false });
 app.MapPost("/anthropic/v1/messages/count_tokens", () => new { input_tokens = 42 });
 
+// A webhook receiver for budget alerts: ?status=500 makes it fail.
+var webhooks = new System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<WebhookCall>>();
+app.MapPost("/mock/webhooks/{id}", async (string id, HttpRequest request, int? status) =>
+{
+    using var reader = new StreamReader(request.Body);
+    var call = new WebhookCall(await reader.ReadToEndAsync(), request.Headers["X-Meter-Signature"].ToString());
+    webhooks.GetOrAdd(id, _ => new()).Enqueue(call);
+    return Results.StatusCode(status ?? 204);
+});
+app.MapGet("/mock/webhooks/{id}", (string id) => webhooks.TryGetValue(id, out var calls) ? calls.ToArray() : []);
+
 app.MapGet("/mock/captures/{id}", (string id, CaptureStore captures) =>
     captures.Find(id) is { } capture ? Results.Ok(capture) : Results.NotFound());
 

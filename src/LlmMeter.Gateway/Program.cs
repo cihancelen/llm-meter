@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using LlmMeter.Gateway.Alerts;
 using LlmMeter.Gateway.Apps;
 using LlmMeter.Gateway.Budgets;
 using LlmMeter.Gateway.Data;
@@ -30,6 +31,14 @@ services.AddSingleton<AppDirectory>();
 services.AddSingleton<BudgetLedger>();
 services.AddSingleton<UsageRecorder>();
 services.AddHostedService(provider => provider.GetRequiredService<UsageRecorder>());
+
+services.AddOptions<AlertOptions>().Bind(builder.Configuration.GetSection(AlertOptions.Section))
+    .PostConfigure<IHostEnvironment>((options, environment) => options.Validate(environment.IsDevelopment())).ValidateOnStart();
+services.AddHttpClient(BudgetAlertService.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+    .RemoveAllLoggers(); // They would print the webhook URL, which can contain a secret token.
+services.AddSingleton<BudgetAlertService>();
+services.AddHostedService(provider => provider.GetRequiredService<BudgetAlertService>());
 
 services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("postgres", timeout: TimeSpan.FromSeconds(3));
 services.AddProxy(builder.Configuration);
