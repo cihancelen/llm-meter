@@ -1,4 +1,4 @@
-import type { App, Summary, TimeSeries } from '../api'
+import type { App, Dimension, Summary, TimeSeries } from '../api'
 import { Breakdown } from '../components/Breakdown'
 import { Counter } from '../components/Counter'
 import { FilterBar } from '../components/FilterBar'
@@ -10,6 +10,11 @@ import { useApi } from '../useApi'
 
 const REFRESH_MS = 15_000
 const PERIOD = { Day: 'in the last 24 hours', Week: 'in the last 7 days', Month: 'in the last 30 days' }
+// Two stacks instead of rows, because the lists differ in length.
+const COLUMNS: Dimension[][] = [
+  ['User', 'Model'],
+  ['Feature', 'Provider'],
+]
 
 export interface PageProps {
   filters: Filters
@@ -30,8 +35,11 @@ export function Overview({ filters, setFilters, apps }: PageProps) {
       <ErrorNote message={summary.error ?? series.error} />
       <section className="panel grid gap-6 p-4 sm:p-6 lg:grid-cols-[auto_1fr] lg:gap-10" aria-label="Total">
         <div>
-          <Counter amount={summary.data?.costUsd ?? 0} />
-          <p className="text-muted mt-2 text-sm">US dollars {PERIOD[filters.range]}</p>
+          <Counter amount={summary.data?.costUsd ?? 0} isLowerBound={(summary.data?.unknownCostRequests ?? 0) > 0} />
+          <p className="text-muted mt-2 text-sm">
+            {summary.data && summary.data.unknownCostRequests > 0 && <b className="text-warn font-semibold">At least. </b>}
+            US dollars {PERIOD[filters.range]}
+          </p>
         </div>
         {summary.data && <Facts summary={summary.data} />}
       </section>
@@ -39,9 +47,13 @@ export function Overview({ filters, setFilters, apps }: PageProps) {
         <h2 className="mb-2 font-semibold">Spend per {filters.range === 'Day' ? 'hour' : 'day'}</h2>
         {series.data && <SpendChart series={series.data} />}
       </section>
-      <div className="grid items-start gap-4 lg:grid-cols-3">
-        {(['User', 'Feature', 'Model'] as const).map((dimension) => (
-          <Breakdown key={dimension} dimension={dimension} filters={filters} apps={apps} onSelect={setFilters} />
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        {COLUMNS.map((dimensions) => (
+          <div key={dimensions[0]} className="grid gap-4">
+            {dimensions.map((dimension) => (
+              <Breakdown key={dimension} dimension={dimension} filters={filters} apps={apps} onSelect={setFilters} />
+            ))}
+          </div>
         ))}
       </div>
     </div>
@@ -51,7 +63,6 @@ export function Overview({ filters, setFilters, apps }: PageProps) {
 function Facts({ summary }: { summary: Summary }) {
   const prompt = summary.inputTokens + summary.cachedInputTokens
   const cachedShare = prompt === 0 ? 0 : Math.round((100 * summary.cachedInputTokens) / prompt)
-  const unanswered = summary.unknownCostRequests - summary.unpricedRequests
   return (
     <div className="flex flex-col justify-between gap-4">
       <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
@@ -66,21 +77,15 @@ function Facts({ summary }: { summary: Summary }) {
             <b className="text-bad font-medium">{requests(summary.blockedRequests)} stopped</b> by a budget before they cost anything.
           </li>
         )}
-        {summary.unpricedRequests > 0 && (
+        {summary.unknownCostRequests > 0 && (
           <li>
-            <b className="text-warn font-medium">{requests(summary.unpricedRequests)} not in this total</b>, because the model or tier has no known
-            price.
-          </li>
-        )}
-        {unanswered > 0 && (
-          <li>
-            <b className="text-warn font-medium">{requests(unanswered)} not in this total</b>, because no usage came back.
+            <b className="text-warn font-medium">{requests(summary.unknownCostRequests)} not in this total</b>, because the cost is unknown.
           </li>
         )}
         {summary.estimatedRequests > 0 && (
           <li>
-            {usd(summary.estimatedUsd)} of this is estimated, from {count(summary.estimatedRequests)} responses that broke off or left out
-            their usage.
+            {usd(summary.estimatedUsd)} of this is estimated, from {requests(summary.estimatedRequests)} whose usage was cut off or left
+            out.
           </li>
         )}
         {summary.unknownCostRequests + summary.estimatedRequests === 0 && <li>Every cost here uses token counts stated by the provider.</li>}

@@ -10,6 +10,9 @@ export interface Filters {
   user?: string
   feature?: string
   model?: string
+  provider?: string
+  /** Only requests whose cost is missing from the totals. */
+  unknownCost?: 'true'
 }
 
 export interface Route {
@@ -20,7 +23,7 @@ export interface Route {
 const PAGES: PageName[] = ['overview', 'requests', 'budgets', 'apps']
 const RANGES: Range[] = ['Day', 'Week', 'Month']
 
-export const filterName = { User: 'user', Feature: 'feature', Model: 'model' } as const satisfies Record<Dimension, keyof Filters>
+export const filterName = { User: 'user', Feature: 'feature', Model: 'model', Provider: 'provider' } as const satisfies Record<Dimension, keyof Filters>
 
 /** Page and filters live in the URL hash, so the back button and shared links work without a router. */
 export function parseRoute(hash: string): Route {
@@ -35,6 +38,8 @@ export function parseRoute(hash: string): Route {
       user: params.get('user') ?? undefined,
       feature: params.get('feature') ?? undefined,
       model: params.get('model') || undefined,
+      provider: params.get('provider') || undefined,
+      unknownCost: params.get('unknownCost') === 'true' ? 'true' : undefined,
     },
   }
 }

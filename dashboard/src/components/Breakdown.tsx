@@ -1,5 +1,5 @@
 import type { App, BreakdownRow, Dimension } from '../api'
-import { count, requests, usd } from '../format'
+import { count, providerName, requests, usd } from '../format'
 import { Empty, ErrorNote } from './ui'
 import { useApi } from '../useApi'
 import { filterName, filterQuery, type Filters } from '../route'
@@ -43,11 +43,11 @@ export function Breakdown({ dimension, filters, apps, onSelect }: Props) {
               >
                 <span className="flex items-baseline justify-between gap-3">
                   <span className="truncate">
-                    {row.key ?? <i className="text-muted">not attributed</i>}
+                    {row.key === null ? <i className="text-muted">not attributed</i> : dimension === 'Provider' ? providerName(row.key) : row.key}
                     {showApp && <span className="text-muted text-xs"> {apps.find((app) => app.id === row.appId)?.name}</span>}
                   </span>
                   <span className="figure shrink-0">
-                    {hasNoKnownCost(row) ? <span className="text-warn">no price</span> : usd(row.costUsd)}
+                    {hasNoKnownCost(row) ? <span className="text-warn">unknown</span> : `${row.unknownCostRequests > 0 ? '≥ ' : ''}${usd(row.costUsd)}`}
                     {dimension === 'User' && <span className="text-muted ml-2">{usd(row.costUsd / row.activeDays)}/day</span>}
                   </span>
                 </span>
@@ -60,7 +60,7 @@ export function Breakdown({ dimension, filters, apps, onSelect }: Props) {
                 <span className="text-muted flex gap-3 text-xs">
                   {requests(row.requests)}
                   {row.blockedRequests > 0 && <span className="text-bad">{count(row.blockedRequests)} blocked by budget</span>}
-                  {row.unknownCostRequests > 0 && <span className="text-warn">{count(row.unknownCostRequests)} without a cost</span>}
+                  {row.unknownCostRequests > 0 && <span className="text-warn font-medium">{count(row.unknownCostRequests)} of unknown cost</span>}
                 </span>
               </button>
             </li>

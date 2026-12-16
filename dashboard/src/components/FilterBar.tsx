@@ -1,5 +1,6 @@
 import type { App } from '../api'
 import type { Filters } from '../route'
+import { providerName } from '../format'
 import { Segmented } from './ui'
 
 interface Props {
@@ -9,7 +10,7 @@ interface Props {
 }
 
 export function FilterBar({ filters, apps, onChange }: Props) {
-  const chips = (['user', 'feature', 'model'] as const).filter((name) => filters[name] !== undefined)
+  const chips = (['user', 'feature', 'model', 'provider', 'unknownCost'] as const).filter((name) => filters[name] !== undefined)
   return (
     <div className="flex flex-wrap items-center gap-2">
       <select
@@ -38,12 +39,21 @@ export function FilterBar({ filters, apps, onChange }: Props) {
       {chips.map((name) => (
         <button key={name} type="button" className="button gap-2" onClick={() => onChange({ [name]: undefined })}>
           <span className="max-w-52 truncate">
-            <span className="text-muted">{name}</span> {filters[name] || 'not attributed'}
+            <Chip name={name} value={filters[name]!} />
           </span>
           <span aria-hidden>×</span>
           <span className="sr-only">Remove filter</span>
         </button>
       ))}
     </div>
+  )
+}
+
+function Chip({ name, value }: { name: keyof Filters; value: string }) {
+  if (name === 'unknownCost') return 'unknown cost only'
+  return (
+    <>
+      <span className="text-muted">{name}</span> {name === 'provider' ? providerName(value) : value || 'not attributed'}
+    </>
   )
 }

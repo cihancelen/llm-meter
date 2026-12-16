@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { type Outcome, type RequestRow, api } from '../api'
 import { FilterBar } from '../components/FilterBar'
 import { Empty, ErrorNote, Tag } from '../components/ui'
-import { count, dateTime, duration, usd } from '../format'
+import { count, dateTime, duration, providerName, usd } from '../format'
 import { filterQuery } from '../route'
 import { useApi } from '../useApi'
 import type { PageProps } from './Overview'
@@ -143,7 +143,7 @@ function Cost({ row }: { row: RequestRow }) {
 function Details({ row, appName }: { row: RequestRow; appName?: string }) {
   const facts: [string, string | null][] = [
     ['App', appName ?? null],
-    ['Endpoint', `${row.provider} ${row.endpoint}${row.streamed ? ', streamed' : ''}`],
+    ['Endpoint', `${providerName(row.provider)} ${row.endpoint}${row.streamed ? ', streamed' : ''}`],
     ['First byte after', row.timeToFirstByteMs === null ? null : duration(row.timeToFirstByteMs)],
     ['Input tokens', row.inputTokens === null ? null : row.inputTokens.toLocaleString('en')],
     ['Read from cache', row.cachedInputTokens === null ? null : row.cachedInputTokens.toLocaleString('en')],

@@ -1,6 +1,10 @@
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 const whole = new Intl.NumberFormat('en')
 
+const PROVIDERS: Record<string, string> = { Zai: 'Z.ai' }
+
+export const providerName = (provider: string): string => PROVIDERS[provider] ?? provider
+
 /** Keeps small amounts readable: a single request often costs a fraction of a cent. */
 export function usd(amount: number): string {
   if (amount === 0) return '$0.00'

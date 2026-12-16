@@ -1,7 +1,9 @@
 import { type ComponentType, useCallback, useEffect, useState } from 'react'
 import { type App as ClientApp, type Meta, adminKey } from './api'
 import { SignIn } from './components/SignIn'
+import { UnknownCost } from './components/UnknownCost'
 import { ErrorNote } from './components/ui'
+import { providerName } from './format'
 import { Apps } from './pages/Apps'
 import { Budgets } from './pages/Budgets'
 import { Overview, type PageProps } from './pages/Overview'
@@ -32,7 +34,7 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   const meta = useApi<Meta>('/meta')
   const apps = useApi<ClientApp[]>('/apps')
   const { title, Page } = PAGES[page]
-  const imitated = meta.data?.providers.filter((provider) => !provider.isOfficial) ?? []
+  const imitated = meta.data?.providers.filter((provider) => provider.hasKey && !provider.isOfficial) ?? []
   const withoutKey = meta.data?.providers.filter((provider) => !provider.hasKey) ?? []
 
   useEffect(() => {
@@ -66,21 +68,30 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
         </div>
       </header>
       <main className="space-y-4">
-        {imitated.length > 0 && (
-          <p className="border-warn/40 text-warn rounded-md border border-dashed px-3 py-2 text-sm">
-            <b className="font-semibold">No real money.</b> {imitated.map((provider) => provider.provider).join(' and ')} requests go to{' '}
-            {[...new Set(imitated.map((provider) => provider.host))].join(', ')}, not to the real provider.
-          </p>
+        <div className="border-warn/40 text-warn space-y-1 rounded-md border border-dashed px-3 py-2 text-sm empty:hidden">
+          {imitated.length > 0 && (
+            <p>
+              <b className="font-semibold">No real money.</b> {new Intl.ListFormat('en').format(imitated.map(({ provider }) => providerName(provider)))} requests go to{' '}
+              {[...new Set(imitated.map((provider) => provider.host))].join(', ')}, not to the real provider.
+            </p>
+          )}
+          {apps.data?.some((app) => app.isDemo && (!filters.appId || app.id === filters.appId)) && (
+            <p>
+              <b className="font-semibold">Includes demo data.</b> Apps marked “demo” contain invented users and requests.
+            </p>
+          )}
+          {meta.data?.unpricedModelsAllowed && (
+            <p>
+              <b className="font-semibold">Models without a price are allowed.</b> They cost money that neither this dashboard nor a budget can
+              count. This is the default in Development only.
+            </p>
+          )}
+        </div>
+        {meta.data && withoutKey.length === meta.data.providers.length && (
+          <ErrorNote message="No provider is configured, so every request is refused. Set at least one provider key and restart the gateway." />
         )}
-        {apps.data?.some((app) => app.isDemo && (!filters.appId || app.id === filters.appId)) && (
-          <p className="border-warn/40 text-warn rounded-md border border-dashed px-3 py-2 text-sm">
-            <b className="font-semibold">Includes demo data.</b> Apps marked “demo” contain invented users and requests.
-          </p>
-        )}
-        {withoutKey.map(({ provider }) => (
-          <ErrorNote key={provider} message={`${provider} has no API key. Set Proxy__Providers__${provider}__ApiKey and restart the gateway.`} />
-        ))}
         <ErrorNote message={apps.error} />
+        <UnknownCost filters={filters} />
         <Page filters={filters} setFilters={setFilters} apps={apps.data ?? []} reloadApps={apps.reload} />
       </main>
       <footer className="text-muted mt-8 text-sm">
@@ -89,14 +100,14 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
             Prices: version {meta.data.pricingVersion}, checked against{' '}
             {meta.data.providers.map((provider, index) => (
               <span key={provider.provider}>
-                {index > 0 && ' and '}
+                {index > 0 && ', '}
                 <a className="hover:text-ink underline" href={provider.priceSourceUrl} target="_blank" rel="noreferrer">
-                  {provider.provider}
+                  {providerName(provider.provider)}
                 </a>{' '}
                 on {provider.pricesCheckedOn}
               </span>
             ))}
-            . Days are UTC.
+            . Days are UTC.{withoutKey.length > 0 && ` Not configured: ${withoutKey.map(({ provider }) => providerName(provider)).join(', ')}.`}
           </>
         )}
       </footer>
