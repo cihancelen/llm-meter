@@ -9,6 +9,7 @@ using LlmMeter.Gateway.Reports;
 using LlmMeter.Gateway.Security;
 using LlmMeter.Gateway.Usage;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -29,6 +30,7 @@ services.AddSingleton<BudgetLedger>();
 services.AddSingleton<UsageRecorder>();
 services.AddHostedService(provider => provider.GetRequiredService<UsageRecorder>());
 
+services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("postgres", timeout: TimeSpan.FromSeconds(3));
 services.AddProxy(builder.Configuration);
 
 // Long enough for running responses to drain (ProxyOptions.ShutdownDrain) and the usage queue to be written after that.
@@ -70,7 +72,9 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
 
-app.MapGet("/healthz", () => "ok");
+// Liveness runs no checks: restarting the gateway would not bring a missing database back.
+app.MapHealthChecks("/healthz", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/readyz");
 
 app.MapProxy();
 

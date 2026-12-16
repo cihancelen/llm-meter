@@ -28,6 +28,9 @@ public sealed class TestEnvironment : IAsyncLifetime
         return new GatewayHost(database, connectionString, MockClient.BaseAddress!, configure);
     }
 
+    public Task DropDatabaseAsync(string database) =>
+        _postgres.ExecAsync(["psql", "-U", PostgreSqlBuilder.DefaultUsername, "-c", $"DROP DATABASE {database} WITH (FORCE)"]);
+
     public async ValueTask DisposeAsync()
     {
         await _mock.DisposeAsync();
