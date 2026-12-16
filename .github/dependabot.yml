@@ -1,0 +1,28 @@
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      nuget: { patterns: ["*"] }
+  - package-ecosystem: npm
+    directory: /dashboard
+    schedule: { interval: weekly }
+    groups:
+      dashboard: { patterns: ["*"] }
+  - package-ecosystem: npm
+    directory: /tests/e2e
+    schedule: { interval: weekly }
+    groups:
+      e2e: { patterns: ["*"] }
+  - package-ecosystem: pip
+    directory: /evals
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }

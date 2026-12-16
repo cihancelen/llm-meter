@@ -1,0 +1,29 @@
+name: Price is wrong or missing
+description: A model, tool fee or tier in pricing.json does not match the provider's published price.
+labels: [prices]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Provider and model
+      placeholder: anthropic claude-sonnet-5-5, or perplexity web_search
+    validations: { required: true }
+  - type: input
+    id: source
+    attributes:
+      label: Official source
+      description: A page of the provider itself. Prices from blogs, aggregators or client code are not accepted.
+      placeholder: https://...
+    validations: { required: true }
+  - type: textarea
+    id: prices
+    attributes:
+      label: Published prices
+      description: Copy them as the page shows them, with units (per million tokens, per 1,000 calls...) and any dates.
+    validations: { required: true }
+  - type: input
+    id: checked
+    attributes:
+      label: Date you checked the page
+      placeholder: "2027-01-15"
+    validations: { required: true }
