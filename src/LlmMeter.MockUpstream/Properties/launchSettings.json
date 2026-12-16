@@ -1,0 +1,9 @@
+{
+  "profiles": {
+    "mock-upstream": {
+      "commandName": "Project",
+      "applicationUrl": "http://localhost:5143",
+      "environmentVariables": { "ASPNETCORE_ENVIRONMENT": "Development" }
+    }
+  }
+}

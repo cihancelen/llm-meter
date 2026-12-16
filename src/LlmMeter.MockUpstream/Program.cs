@@ -1,0 +1,23 @@
+using LlmMeter.MockUpstream;
+
+// Imitates OpenAI and Anthropic closely enough to demo and test the gateway without keys or cost.
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSingleton<CaptureStore>();
+
+var app = builder.Build();
+
+Map("/openai/v1/chat/completions", new ChatCompletionsResponder());
+Map("/openai/v1/responses", new ResponsesResponder());
+Map("/anthropic/v1/messages", new MessagesResponder());
+
+app.MapGet("/openai/v1/models", () => new { @object = "list", data = new[] { new { id = "gpt-6-luna", @object = "model" } } });
+app.MapGet("/anthropic/v1/models", () => new { data = new[] { new { id = "claude-haiku-5-5", type = "model" } }, has_more = false });
+app.MapPost("/anthropic/v1/messages/count_tokens", () => new { input_tokens = 42 });
+
+app.MapGet("/mock/captures/{id}", (string id, CaptureStore captures) =>
+    captures.Find(id) is { } capture ? Results.Ok(capture) : Results.NotFound());
+
+app.Run();
+
+void Map(string path, MockResponder responder) =>
+    app.MapPost(path, (HttpContext context, CaptureStore captures) => responder.RespondAsync(context, captures));
