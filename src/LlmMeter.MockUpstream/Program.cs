@@ -15,6 +15,9 @@ Map("/anthropic/v1/messages", new MessagesResponder());
 var perplexity = new PerplexityResponder();
 Map("/perplexity/chat/completions", perplexity);
 Map("/perplexity/v1/sonar", perplexity);
+var agent = new PerplexityAgentResponder();
+Map("/perplexity/v1/agent", agent);
+Map("/perplexity/v1/responses", agent);
 
 var vertex = new VertexResponder();
 app.MapPost(VertexResponder.Path, (HttpContext context, CaptureStore captures, string target) => target.EndsWith(":countTokens", StringComparison.Ordinal)
