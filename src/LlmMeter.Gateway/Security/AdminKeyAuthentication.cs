@@ -16,12 +16,14 @@ public sealed class AdminKeyAuthentication(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
     ILoggerFactory logger,
     UrlEncoder encoder,
-    IConfiguration configuration) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    IConfiguration configuration,
+    AdminKeyThrottle throttle) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "AdminKey";
     public const string ConfigurationKey = "Admin:Key";
     public const string DevelopmentKey = "local-dev-admin-key";
     private const int MinimumLength = 16;
+    private const string LockedOutItem = "llm-meter-admin-locked-out";
 
     /// <summary>Fails at startup rather than exposing a dashboard with a missing or well-known key.</summary>
     public static void EnsureConfigured(IConfiguration configuration, IHostEnvironment environment)
@@ -45,15 +47,36 @@ public sealed class AdminKeyAuthentication(
             return Task.FromResult(AuthenticateResult.NoResult());
         }
 
+        var address = Context.Connection.RemoteIpAddress ?? System.Net.IPAddress.None;
+        if (throttle.IsLockedOut(address))
+        {
+            Context.Items[LockedOutItem] = true;
+            return Task.FromResult(AuthenticateResult.Fail("Too many wrong admin keys from this address."));
+        }
+
         // Comparing hashes gives FixedTimeEquals inputs of equal length, so not even the length leaks.
         var expected = ApiKeys.Hash(configuration[ConfigurationKey]!);
         if (!CryptographicOperations.FixedTimeEquals(expected, ApiKeys.Hash(presented)))
         {
+            throttle.RecordFailure(address);
+            Logger.LogWarning("Wrong admin key from {Address}", address);
             return Task.FromResult(AuthenticateResult.Fail("Wrong admin key."));
         }
 
         var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin")], SchemeName);
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
+    }
+
+    protected override Task HandleChallengeAsync(AuthenticationProperties properties)
+    {
+        if (!Context.Items.ContainsKey(LockedOutItem))
+        {
+            return base.HandleChallengeAsync(properties);
+        }
+
+        Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        Response.Headers.RetryAfter = ((int)AdminKeyThrottle.Window.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Task.CompletedTask;
     }
 }
 
