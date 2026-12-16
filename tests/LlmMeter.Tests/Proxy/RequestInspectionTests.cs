@@ -63,4 +63,21 @@ public class RequestInspectionTests
         Assert.InRange(withImage.EstimateInputTokens(4), 1_500, 1_600);
         Assert.InRange(withText.EstimateInputTokens(4), 100_000, 100_100);
     }
+
+    [Theory]
+    [InlineData("""{"input":[15496,995,198],"model":"m"}""", 3)]
+    [InlineData("""{"input":[[15496,995],[198],[1,2,3,4]],"model":"m","dimensions":256}""", 7)]
+    public void Token_ids_count_as_one_token_each(string json, int tokens)
+    {
+        // The rest of the body is a few bytes of JSON, which adds at most a dozen tokens.
+        Assert.InRange(Read(json)!.EstimateInputTokens(4), tokens, tokens + 12);
+    }
+
+    [Fact]
+    public void A_large_batch_of_token_ids_is_not_measured_by_its_length()
+    {
+        var ids = string.Join(',', Enumerable.Repeat("100000", 200_000));
+
+        Assert.InRange(Read($$"""{"input":[{{ids}}],"model":"m"}""")!.EstimateInputTokens(4), 200_000, 200_050);
+    }
 }

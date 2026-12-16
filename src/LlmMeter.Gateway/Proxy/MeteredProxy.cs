@@ -30,7 +30,6 @@ public sealed class MeteredProxy(
 {
     public const string RequestIdHeader = "X-Meter-Request-Id";
     private const int BufferSize = 16 * 1024;
-    private const int MaxBufferedBody = 32 * 1024 * 1024;
 
     public async Task HandleAsync(HttpContext context, MeteredApi api)
     {
@@ -67,7 +66,7 @@ public sealed class MeteredProxy(
         }
 
         var exchange = new Exchange(id, api, app, user, feature, model, inspection, clock.GetUtcNow());
-        var estimate = prices.Quote(api.Provider, EstimateUsage(exchange, ReservedOutputTokens(inspection)));
+        var estimate = prices.Quote(api.Provider, EstimateUsage(exchange, ReservedOutputTokens(api, inspection)));
         if (estimate.Status == PricingStatus.Unpriced && options.Value.RejectUnpricedModels == true)
         {
             await new GatewayError(
@@ -147,7 +146,6 @@ public sealed class MeteredProxy(
     {
         var isEventStream = response.Content.Headers.ContentType?.MediaType == "text/event-stream";
         var events = new SseEventSplitter(exchange.Usage.ReadEvent);
-        var json = new ArrayBufferWriter<byte>();
         var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
         var completed = false;
         try
@@ -166,9 +164,9 @@ public sealed class MeteredProxy(
                 {
                     events.Push(chunk.Span);
                 }
-                else if (json.WrittenCount + count <= MaxBufferedBody)
+                else
                 {
-                    json.Write(chunk.Span);
+                    exchange.Usage.PushBody(chunk.Span);
                 }
             }
 
@@ -192,7 +190,7 @@ public sealed class MeteredProxy(
         }
         else if (completed)
         {
-            exchange.Usage.ReadBody(json.WrittenMemory);
+            exchange.Usage.CompleteBody();
         }
 
         exchange.ReceivedStream = isEventStream;
@@ -309,12 +307,12 @@ public sealed class MeteredProxy(
 
     private static ProviderUsage EstimateUsage(Exchange exchange, long outputTokens)
     {
-        var input = exchange.Usage.EarlyInput ?? new TokenCounts(Input: exchange.Inspection.EstimateInputTokens(exchange.Api.BytesPerToken));
+        var input = exchange.Usage.EarlyInput ?? new TokenCounts(Input: Math.Min(exchange.Inspection.EstimateInputTokens(exchange.Api.BytesPerToken), exchange.Api.MaxInputTokens));
         return new ProviderUsage([new ModelCall(exchange.Usage.Model ?? exchange.Model, input with { Output = outputTokens })]);
     }
 
-    private long ReservedOutputTokens(RequestInspection inspection) =>
-        Math.Clamp(inspection.MaxOutputTokens ?? long.MaxValue, 0, options.Value.MaxReservedOutputTokens);
+    private long ReservedOutputTokens(MeteredApi api, RequestInspection inspection) =>
+        !api.GeneratesText ? 0 : Math.Clamp(inspection.MaxOutputTokens ?? long.MaxValue, 0, options.Value.MaxReservedOutputTokens);
 
     private static GatewayError BudgetError(BudgetDenial denial, Exchange exchange) => denial.IsExhausted
         ? new GatewayError(429, "budget_exceeded", $"{Describe(denial)} It resets at {denial.ResetsAt:yyyy-MM-dd HH:mm} UTC.")

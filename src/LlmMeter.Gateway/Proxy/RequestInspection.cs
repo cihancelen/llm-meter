@@ -21,6 +21,8 @@ public sealed class RequestInspection
     private bool _includeUsagePresent;
     private long _textBytes;
     private int _blobs;
+    private bool _insideInput;
+    private long _inputTokenIds;
 
     private RequestInspection(ReadOnlyMemory<byte> body) => _body = body;
 
@@ -49,9 +51,11 @@ public sealed class RequestInspection
 
     /// <summary>
     /// A rough input size, used to reserve budget and when the provider never reports usage. Embedded
-    /// files count as a flat amount, because base64 length says little about their token cost.
+    /// files count as a flat amount, because base64 length says little about their token cost. Embeddings
+    /// accept text that is already tokenized; there, every number is exactly one token.
     /// </summary>
-    public long EstimateInputTokens(double bytesPerToken) => (long)Math.Ceiling(_textBytes / bytesPerToken) + ((long)_blobs * TokensPerBlob);
+    public long EstimateInputTokens(double bytesPerToken) => 
+        (long)Math.Ceiling(_textBytes / bytesPerToken) + ((long)_blobs * TokensPerBlob) + _inputTokenIds;
 
     /// <summary>
     /// Returns the body with <c>stream_options.include_usage</c> switched on. Bytes are inserted rather
@@ -93,6 +97,11 @@ public sealed class RequestInspection
             {
                 CountBlob(reader.ValueSpan);
             }
+            else if (_insideInput && reader.TokenType == JsonTokenType.Number)
+            {
+                _textBytes -= reader.ValueSpan.Length + 1; // With its comma.
+                _inputTokenIds++;
+            }
         }
 
         return true;
@@ -100,6 +109,7 @@ public sealed class RequestInspection
 
     private void ReadRootProperty(ref Utf8JsonReader reader)
     {
+        _insideInput = reader.ValueTextEquals("input"u8);
         if (reader.ValueTextEquals("model"u8))
         {
             reader.Read();

@@ -11,8 +11,20 @@ public sealed record MeteredApi(Provider Provider, string Path, string Name, Fun
     public static readonly MeteredApi Responses =
         new(Provider.OpenAI, "/v1/responses", "responses", () => new OpenAIResponsesUsageReader());
 
+    public static readonly MeteredApi Embeddings =
+        new(Provider.OpenAI, "/v1/embeddings", "embeddings", () => new EmbeddingsUsageReader())
+        {
+            GeneratesText = false,
+            MaxInputTokens = 300_000, // OpenAI refuses larger requests, so no estimate needs to be higher.
+        };
+
     public static readonly MeteredApi Messages =
         new(Provider.Anthropic, "/v1/messages", "messages", () => new AnthropicUsageReader());
+
+    /// <summary>False if only input is billed.</summary>
+    public bool GeneratesText { get; init; } = true;
+
+    public long MaxInputTokens { get; init; } = long.MaxValue;
 
     /// <summary>
     /// Text bytes per token, for estimates only. Anthropic documents about 2.5 characters per token for

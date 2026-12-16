@@ -8,6 +8,7 @@ var app = builder.Build();
 
 Map("/openai/v1/chat/completions", new ChatCompletionsResponder());
 Map("/openai/v1/responses", new ResponsesResponder());
+Map("/openai/v1/embeddings", new EmbeddingsResponder());
 Map("/anthropic/v1/messages", new MessagesResponder());
 
 app.MapGet("/openai/v1/models", () => new { @object = "list", data = new[] { new { id = "gpt-6-luna", @object = "model" } } });

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 
 namespace LlmMeter.Gateway.Usage;
@@ -8,6 +9,9 @@ namespace LlmMeter.Gateway.Usage;
 /// </summary>
 public abstract class UsageReader
 {
+    private const int MaxBufferedBody = 32 * 1024 * 1024;
+    private readonly ArrayBufferWriter<byte> _body = new();
+
     /// <summary>Final usage as stated by the provider, or null if it has not been seen.</summary>
     public ProviderUsage? Reported { get; protected set; }
 
@@ -22,7 +26,17 @@ public abstract class UsageReader
     /// <summary>The provider sent an error inside a response that had started with HTTP 200.</summary>
     public bool SawError { get; protected set; }
 
-    public void ReadBody(ReadOnlyMemory<byte> json) => Parse(json, OnBody);
+    /// <summary>Takes the next piece of a response that is one JSON document.</summary>
+    public virtual void PushBody(ReadOnlySpan<byte> chunk)
+    {
+        if (_body.WrittenCount + chunk.Length <= MaxBufferedBody)
+        {
+            _body.Write(chunk);
+        }
+    }
+
+    /// <summary>Called once the whole document has been pushed.</summary>
+    public virtual void CompleteBody() => Parse(_body.WrittenMemory, OnBody);
 
     public void ReadEvent(ReadOnlyMemory<byte> json)
     {

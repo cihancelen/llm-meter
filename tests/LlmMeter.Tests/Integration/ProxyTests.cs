@@ -265,7 +265,6 @@ public sealed class ProxyTests(TestEnvironment environment) : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("/openai/v1/embeddings")]
     [InlineData("/openai/v1/images/generations")]
     [InlineData("/anthropic/v1/messages/batches")]
     public async Task Endpoints_that_cannot_be_metered_are_refused(string path)
