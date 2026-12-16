@@ -46,7 +46,7 @@ public static class DemoHistoryEndpoint
                 },
                 RequestedModel = call.Model,
                 ServedModel = call.Model,
-                Streamed = true,
+                Streamed = call.Provider != Provider.Perplexity, // As the demo traffic sends them.
                 StartedAt = call.StartedAt,
                 DurationMs = call.DurationMs,
                 StatusCode = StatusCodes.Status200OK,
