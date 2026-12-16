@@ -18,7 +18,7 @@ admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Beare
 using var client = new HttpClient { BaseAddress = gateway };
 
 var meta = await admin.GetFromJsonAsync<JsonElement>("/api/meta");
-if (meta.GetProperty("providers").EnumerateArray().Any(p => p.GetProperty("isOfficial").GetBoolean()))
+if (meta.GetProperty("providers").EnumerateArray().Any(p => p.GetProperty("isOfficial").GetBoolean() && p.GetProperty("hasKey").GetBoolean()))
 {
     Console.Error.WriteLine("This gateway points at a real provider. Demo traffic would cost money, so nothing was sent.");
     return 1;
@@ -84,17 +84,24 @@ static string ScenarioFor(int index) => (index % 40) switch
 
 async Task<HttpStatusCode> SendAsync(string appKey, DemoCall call, string scenario)
 {
-    var anthropic = call.Provider == "Anthropic";
+    const string Prompt = "Synthetic demo prompt.";
     var model = scenario == "unpriced" ? "brand-new-model" : call.Model;
-    using var request = new HttpRequestMessage(HttpMethod.Post, anthropic ? "/anthropic/v1/messages" : "/openai/v1/chat/completions");
-    request.Content = JsonContent.Create(new
+    var isEmbedding = model.StartsWith("text-embedding-", StringComparison.Ordinal);
+    var path = call.Provider switch
     {
-        model,
-        max_tokens = 8_000,
-        stream = true,
-        messages = new[] { new { role = "user", content = "Synthetic demo prompt." } },
-    });
-    request.Headers.Add(anthropic ? "x-api-key" : "Authorization", anthropic ? appKey : $"Bearer {appKey}");
+        "Anthropic" => "/anthropic/v1/messages",
+        "Google" => $"/google/v1/publishers/google/models/{model}:streamGenerateContent?alt=sse",
+        "Zai" => "/zai/chat/completions",
+        _ => isEmbedding ? "/openai/v1/embeddings" : "/openai/v1/chat/completions",
+    };
+    object body = call.Provider == "Google"
+        ? new { contents = new[] { new { role = "user", parts = new[] { new { text = Prompt } } } }, generationConfig = new { maxOutputTokens = 8_000 } }
+        : isEmbedding
+            ? new { model, input = Prompt }
+            : new { model, max_tokens = 8_000, stream = true, messages = new[] { new { role = "user", content = Prompt } } };
+
+    using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", appKey);
     request.Headers.Add("X-Meter-User", call.User);
     request.Headers.Add("X-Meter-Feature", call.Feature);
     request.Headers.Add("X-Mock-Usage", $"input={call.InputTokens};cached={call.CachedInputTokens};output={call.OutputTokens}");
