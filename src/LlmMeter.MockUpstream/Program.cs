@@ -12,6 +12,11 @@ Map("/openai/v1/embeddings", new EmbeddingsResponder());
 Map("/zai/api/paas/v4/chat/completions", new ZaiChatResponder());
 Map("/anthropic/v1/messages", new MessagesResponder());
 
+var vertex = new VertexResponder();
+app.MapPost(VertexResponder.Path, (HttpContext context, CaptureStore captures, string target) => target.EndsWith(":countTokens", StringComparison.Ordinal)
+    ? context.Response.WriteAsJsonAsync(new { totalTokens = 42 })
+    : vertex.RespondAsync(context, captures));
+
 app.MapGet("/openai/v1/models", () => new { @object = "list", data = new[] { new { id = "gpt-6-luna", @object = "model" } } });
 app.MapGet("/anthropic/v1/models", () => new { data = new[] { new { id = "claude-haiku-5-5", type = "model" } }, has_more = false });
 app.MapPost("/anthropic/v1/messages/count_tokens", () => new { input_tokens = 42 });

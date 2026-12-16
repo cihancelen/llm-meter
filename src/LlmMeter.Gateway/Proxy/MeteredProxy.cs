@@ -5,6 +5,7 @@ using LlmMeter.Gateway.Apps;
 using LlmMeter.Gateway.Budgets;
 using LlmMeter.Gateway.Pricing;
 using LlmMeter.Gateway.Usage;
+using LlmMeter.Gateway.Vertex;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 
@@ -26,20 +27,28 @@ public sealed class MeteredProxy(
     ShutdownDrain drain,
     TimeProvider clock,
     IOptions<ProxyOptions> options,
+    IOptions<VertexOptions> vertex,
     ILogger<MeteredProxy> logger)
 {
     public const string RequestIdHeader = "X-Meter-Request-Id";
     private const int BufferSize = 16 * 1024;
+    private const long MaxRequestBytes = 50 * 1024 * 1024;
 
-    public async Task HandleAsync(HttpContext context, MeteredApi api)
+    /// <param name="target">Set for APIs that name the model in the URL.</param>
+    public async Task HandleAsync(HttpContext context, MeteredApi api, UrlTarget? target = null)
     {
+        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+        {
+            limit.MaxRequestBodySize = MaxRequestBytes;
+        }
+
         var app = context.Features.GetRequiredFeature<AppIdentity>();
         var id = Guid.CreateVersion7();
         context.Response.Headers[RequestIdHeader] = id.ToString();
 
         if (!upstream.IsConfigured(api.Provider))
         {
-            await new GatewayError(503, "provider_not_configured", $"LLM Meter has no API key for {api.Provider.DisplayName}.").WriteAsync(context, api.Provider);
+            await GatewayError.NotConfigured(api.Provider).WriteAsync(context, api.Provider);
             return;
         }
 
@@ -52,9 +61,18 @@ public sealed class MeteredProxy(
         }
 
         var body = await ReadBodyAsync(context.Request);
-        if (RequestInspection.Read(body) is not { Model: { Length: > 0 and <= UsageRecorder.MaxModelLength } model } inspection || model.Any(char.IsControl))
+        var inspection = RequestInspection.Read(body);
+        var model = target?.Model ?? inspection?.Model;
+        if (inspection is null || model is not { Length: > 0 and <= UsageRecorder.MaxModelLength } || model.Any(char.IsControl))
         {
-            await new GatewayError(400, "invalid_body", "The body must be a JSON object with a valid \"model\".").WriteAsync(context, api.Provider);
+            await new GatewayError(400, "invalid_body", "The request must have a JSON object as its body and name a valid model.").WriteAsync(context, api.Provider);
+            return;
+        }
+
+        if (api.Provider == Provider.Google && VertexRequest.FindForeignProject(body.Span, vertex.Value.Project!) is { } foreign)
+        {
+            await new GatewayError(403, "project_not_allowed", $"The request refers to a resource of project '{foreign}', which LLM Meter is not configured for.")
+                .WriteAsync(context, api.Provider);
             return;
         }
 
@@ -65,8 +83,8 @@ public sealed class MeteredProxy(
             return;
         }
 
-        var exchange = new Exchange(id, api, app, user, feature, model, inspection, clock.GetUtcNow());
-        var estimate = prices.Quote(api.Provider, EstimateUsage(exchange, ReservedOutputTokens(api, inspection)), exchange.StartedAt);
+        var exchange = new Exchange(id, api, target?.Path ?? api.Path, target?.Stream ?? inspection.Stream, app, user, feature, model, inspection, clock.GetUtcNow());
+        var estimate = Price(exchange, EstimateUsage(exchange, ReservedOutputTokens(api, inspection)));
         if (estimate.Status == PricingStatus.Unpriced && options.Value.RejectUnpricedModels == true)
         {
             await new GatewayError(
@@ -113,7 +131,16 @@ public sealed class MeteredProxy(
         HttpResponseMessage response;
         try
         {
-            response = await upstream.SendAsync(context.Request, provider, exchange.Api.Path, body, cancellation.Token);
+            response = await upstream.SendAsync(context.Request, provider, exchange.Path, body, cancellation.Token);
+        }
+        catch (GoogleCredentialException exception)
+        {
+            logger.LogError("No access token for Google: {Error}", exception.InnerException!.GetType().Name);
+            exchange.NeverSent = true;
+            exchange.StatusCode = GatewayError.NoGoogleToken.Status;
+            exchange.Note = "The gateway could not get a Google access token.";
+            await GatewayError.NoGoogleToken.WriteAsync(context, provider);
+            return;
         }
         catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
         {
@@ -128,10 +155,10 @@ public sealed class MeteredProxy(
             if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
             {
                 // The gateway's own key was refused. The provider's message can quote parts of that key, so it stays here.
-                logger.LogError("{Provider} rejected the configured API key", provider);
+                logger.LogError("{Provider} rejected the configured credentials", provider);
                 exchange.Outcome = RequestOutcome.UpstreamError;
-                exchange.Note = "The provider rejected the gateway's API key.";
-                await new GatewayError(502, "provider_rejected_key", $"{provider.DisplayName} rejected the API key configured in LLM Meter.").WriteAsync(context, provider);
+                exchange.Note = "The provider rejected the gateway's credentials.";
+                await GatewayError.KeyRejected(provider).WriteAsync(context, provider);
                 return;
             }
 
@@ -187,6 +214,10 @@ public sealed class MeteredProxy(
         if (isEventStream)
         {
             events.Complete();
+            if (completed)
+            {
+                exchange.Usage.CompleteEvents();
+            }
         }
         else if (completed)
         {
@@ -239,7 +270,7 @@ public sealed class MeteredProxy(
         {
             UsageStatus.None => new PriceQuote(PricingStatus.NotBilled, 0m, null, null),
             UsageStatus.Unknown => PriceQuote.Unpriced("The provider may have billed this request, but no usage was received."),
-            _ => prices.Quote(exchange.Api.Provider, usage!, exchange.StartedAt),
+            _ => Price(exchange, usage!),
         };
 
         // With no known cost the reserved estimate stands, so broken requests still count against budgets.
@@ -257,7 +288,7 @@ public sealed class MeteredProxy(
             Endpoint = exchange.Api.Name,
             RequestedModel = exchange.Model,
             ServedModel = Truncate(exchange.Usage.Model),
-            Streamed = exchange.Inspection.Stream,
+            Streamed = exchange.Stream,
             StartedAt = exchange.StartedAt,
             DurationMs = (int)exchange.Elapsed.TotalMilliseconds,
             TimeToFirstByteMs = (int?)exchange.TimeToFirstByte?.TotalMilliseconds,
@@ -276,6 +307,11 @@ public sealed class MeteredProxy(
             Note = exchange.Note ?? quote.UnpricedReason,
         });
     }
+
+    private PriceQuote Price(Exchange exchange, ProviderUsage usage) => prices.Quote(
+        exchange.Api.Provider,
+        usage with { NonGlobal = exchange.Api.Provider == Provider.Google && !vertex.Value.IsGlobal },
+        exchange.StartedAt);
 
     private static (UsageStatus Status, ProviderUsage? Usage) ResolveUsage(Exchange exchange)
     {
@@ -350,12 +386,14 @@ public sealed class MeteredProxy(
 
     /// <summary>Everything learned about one request between arrival and its usage record.</summary>
     private sealed class Exchange(
-        Guid id, MeteredApi api, AppIdentity app, string? user, string? feature, string model, RequestInspection inspection, DateTimeOffset startedAt)
+        Guid id, MeteredApi api, string path, bool stream, AppIdentity app, string? user, string? feature, string model, RequestInspection inspection, DateTimeOffset startedAt)
     {
         private readonly long _startTimestamp = Stopwatch.GetTimestamp();
 
         public Guid Id => id;
         public MeteredApi Api => api;
+        public string Path => path;
+        public bool Stream => stream;
         public AppIdentity App => app;
         public string? User => user;
         public string? Feature => feature;

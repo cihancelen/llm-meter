@@ -24,7 +24,7 @@ public sealed class SecretLeakTests(TestEnvironment environment)
         }));
         var app = await gateway.CreateAppAsync();
 
-        foreach (var path in new[] { LlmRequest.Chat, LlmRequest.Responses, LlmRequest.Messages })
+        foreach (var path in new[] { LlmRequest.Chat, LlmRequest.Responses, LlmRequest.Messages, LlmRequest.Zai, LlmRequest.GeminiStream })
         {
             foreach (var scenario in new[] { "ok", "error-500", "cut", "stream-error", "drop" })
             {

@@ -26,6 +26,10 @@ public sealed record MeteredApi(Provider Provider, string Path, string Name, Fun
     public static readonly MeteredApi Messages =
         new(Provider.Anthropic, "/v1/messages", "messages", () => new AnthropicUsageReader());
 
+    /// <summary>Gemini names the model in the URL, so the path comes with each request (<see cref="UrlTarget"/>).</summary>
+    public static readonly MeteredApi GenerateContent =
+        new(Provider.Google, "", "generateContent", () => new GeminiUsageReader());
+
     /// <summary>False if only input is billed.</summary>
     public bool GeneratesText { get; init; } = true;
 
@@ -37,3 +41,6 @@ public sealed record MeteredApi(Provider Provider, string Path, string Name, Fun
     /// </summary>
     public double BytesPerToken => Provider == Provider.Anthropic ? 2.5 : 4;
 }
+
+/// <summary>For APIs that put the model and the choice to stream into the URL instead of the body.</summary>
+public sealed record UrlTarget(string Path, string Model, bool Stream);

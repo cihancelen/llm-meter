@@ -47,7 +47,8 @@ public abstract class MockResponder
             return;
         }
 
-        context.Response.ContentType = "text/event-stream; charset=utf-8";
+        var asEvents = StreamsEvents(context.Request);
+        context.Response.ContentType = asEvents ? "text/event-stream; charset=utf-8" : "application/json; charset=utf-8";
         var sent = 0;
         foreach (var (name, data) in Events(request))
         {
@@ -69,11 +70,27 @@ public abstract class MockResponder
                 return;
             }
 
-            await SendEventAsync(context, name, data);
+            if (asEvents)
+            {
+                await SendEventAsync(context, name, data);
+            }
+            else
+            {
+                await SendAsync(context, (sent == 0 ? "[" : ",\n") + JsonSerializer.Serialize(data, Json));
+            }
+
             sent++;
             await Task.Delay(request.DelayMs, cancelled);
         }
+
+        if (!asEvents)
+        {
+            await SendAsync(context, "]");
+        }
     }
+
+    /// <summary>False if this request asked for a stream in the form of one JSON array.</summary>
+    protected virtual bool StreamsEvents(HttpRequest request) => true;
 
     protected abstract bool HasValidKey(HttpRequest request);
 
@@ -98,7 +115,11 @@ public abstract class MockResponder
     private static async Task SendEventAsync(HttpContext context, string? name, object data)
     {
         var payload = data as string ?? JsonSerializer.Serialize(data, Json);
-        var text = name is null ? $"data: {payload}\n\n" : $"event: {name}\ndata: {payload}\n\n";
+        await SendAsync(context, name is null ? $"data: {payload}\n\n" : $"event: {name}\ndata: {payload}\n\n");
+    }
+
+    private static async Task SendAsync(HttpContext context, string text)
+    {
         await context.Response.WriteAsync(text, context.RequestAborted);
         await context.Response.Body.FlushAsync(context.RequestAborted);
     }
