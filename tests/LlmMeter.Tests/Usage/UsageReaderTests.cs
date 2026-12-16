@@ -1,0 +1,185 @@
+using System.Text;
+using LlmMeter.Gateway.Usage;
+
+namespace LlmMeter.Tests.Usage;
+
+public class UsageReaderTests
+{
+    private const string ChatStream = """
+        data: {"id":"c1","model":"gpt-6.2-sol","service_tier":"default","choices":[{"index":0,"delta":{"content":"Hello"}}],"usage":null}
+
+        data: {"id":"c1","model":"gpt-6.2-sol","service_tier":"default","choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"{}"}}]}}],"usage":null}
+
+        data: {"id":"c1","model":"gpt-6.2-sol","service_tier":"default","choices":[],"usage":{"prompt_tokens":2000,"completion_tokens":300,"prompt_tokens_details":{"cached_tokens":1200,"cache_write_tokens":500},"completion_tokens_details":{"reasoning_tokens":40}}}
+
+        data: [DONE]
+
+
+        """;
+
+    private const string ResponsesStream = """
+        event: response.created
+        data: {"type":"response.created","response":{"model":"gpt-6.2-sol","usage":null}}
+
+        event: response.output_text.delta
+        data: {"type":"response.output_text.delta","delta":"Hello"}
+
+        event: response.completed
+        data: {"type":"response.completed","response":{"model":"gpt-6.2-sol","service_tier":"priority","error":null,"usage":{"input_tokens":12000,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":3000,"ttl_12h_tokens":4000}},"output_tokens":90,"output_tokens_details":{"reasoning_tokens":64}}}}
+
+
+        """;
+
+    private const string AnthropicStream = """
+        event: message_start
+        data: {"type":"message_start","message":{"model":"claude-opus-5-5","usage":{"input_tokens":25,"cache_read_input_tokens":4000,"cache_creation_input_tokens":300,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_1h_input_tokens":200},"output_tokens":1}}}
+
+        event: ping
+        data: {"type":"ping"}
+
+        event: content_block_delta
+        data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}
+
+        event: message_delta
+        data: {"type":"message_delta","delta":{},"usage":{"output_tokens":10}}
+
+        event: message_delta
+        data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":15,"server_tool_use":{"web_search_requests":2}}}
+
+        event: message_stop
+        data: {"type":"message_stop"}
+
+
+        """;
+
+    private static T ReadStream<T>(T reader, string stream, int chunkSize) where T : UsageReader
+    {
+        var splitter = new SseEventSplitter(reader.ReadEvent);
+        foreach (var chunk in Encoding.UTF8.GetBytes(stream).Chunk(chunkSize))
+        {
+            splitter.Push(chunk);
+        }
+
+        splitter.Complete();
+        return reader;
+    }
+
+    private static T ReadBody<T>(T reader, string json) where T : UsageReader
+    {
+        reader.ReadBody(Encoding.UTF8.GetBytes(json));
+        return reader;
+    }
+
+    public static TheoryData<int> ChunkSizes => [1, 2, 3, 7, 64, 100_000];
+
+    [Theory, MemberData(nameof(ChunkSizes))]
+    public void Chat_stream_usage_comes_from_the_extra_chunk(int chunkSize)
+    {
+        var reader = ReadStream(new OpenAIChatUsageReader(), ChatStream, chunkSize);
+
+        Assert.Equal(new TokenCounts(Input: 300, CachedInput: 1200, CacheWriteShort: 500, Output: 300, Reasoning: 40), reader.Reported?.Total);
+        Assert.Equal("gpt-6.2-sol", reader.Model);
+        Assert.Equal("Hello{}".Length, reader.ObservedOutputChars);
+    }
+
+    [Theory, MemberData(nameof(ChunkSizes))]
+    public void Responses_stream_usage_comes_from_the_terminal_event(int chunkSize)
+    {
+        var reader = ReadStream(new OpenAIResponsesUsageReader(), ResponsesStream, chunkSize);
+
+        Assert.Equal(
+            new TokenCounts(Input: 1000, CachedInput: 4000, CacheWriteShort: 3000, CacheWriteLong: 4000, Output: 90, Reasoning: 64),
+            reader.Reported?.Total);
+        Assert.Equal("fast", reader.Reported?.Tier);
+        Assert.False(reader.SawError);
+    }
+
+    [Theory, MemberData(nameof(ChunkSizes))]
+    public void Anthropic_stream_totals_are_cumulative_and_not_summed(int chunkSize)
+    {
+        var reader = ReadStream(new AnthropicUsageReader(), AnthropicStream, chunkSize);
+
+        Assert.Equal(
+            new TokenCounts(Input: 25, CachedInput: 4000, CacheWriteShort: 100, CacheWriteLong: 200, Output: 15),
+            reader.Reported?.Total);
+        Assert.Equal(2, reader.Reported?.WebSearches);
+    }
+
+    [Fact]
+    public void A_cut_Anthropic_stream_still_knows_its_input()
+    {
+        var cut = AnthropicStream[..AnthropicStream.IndexOf("event: message_delta", StringComparison.Ordinal)];
+        var reader = ReadStream(new AnthropicUsageReader(), cut, 5);
+
+        Assert.Null(reader.Reported);
+        Assert.Equal(25, reader.EarlyInput?.Input);
+        Assert.Equal(0, reader.EarlyInput?.Output);
+        Assert.Equal(5, reader.ObservedOutputChars);
+    }
+
+    [Fact]
+    public void A_chat_stream_without_the_usage_chunk_reports_nothing()
+    {
+        var withoutUsage = ChatStream.Split("\n\n").Where(e => !e.Contains("prompt_tokens", StringComparison.Ordinal));
+        var reader = ReadStream(new OpenAIChatUsageReader(), string.Join("\n\n", withoutUsage), 10);
+
+        Assert.Null(reader.Reported);
+        Assert.Equal(7, reader.ObservedOutputChars);
+    }
+
+    [Fact]
+    public void Anthropic_iterations_replace_the_top_level_totals()
+    {
+        // From the compaction docs: the top-level totals leave out the billed compaction run.
+        var reader = ReadBody(new AnthropicUsageReader(), """
+            {"type":"message","model":"claude-sonnet-5-5","usage":{"input_tokens":23000,"output_tokens":1000,"iterations":[
+              {"type":"compaction","input_tokens":180000,"output_tokens":3500},
+              {"type":"advisor_message","model":"claude-opus-5-5","input_tokens":823,"output_tokens":1612},
+              {"type":"message","input_tokens":23000,"output_tokens":1000}]}}
+            """);
+
+        Assert.Equal(["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-5"], reader.Reported!.Calls.Select(c => c.Model));
+        Assert.Equal(new TokenCounts(Input: 203_823, Output: 6_112), reader.Reported.Total);
+    }
+
+    [Fact]
+    public void Non_streaming_bodies_are_read_for_every_api()
+    {
+        var chat = ReadBody(new OpenAIChatUsageReader(), """{"model":"gpt-6-luna","usage":{"prompt_tokens":19,"completion_tokens":10}}""");
+        var responses = ReadBody(new OpenAIResponsesUsageReader(), """{"model":"gpt-6-luna","usage":{"input_tokens":36,"output_tokens":87}}""");
+        var messages = ReadBody(new AnthropicUsageReader(), """
+            {"type":"message","model":"claude-haiku-5-5","usage":{"input_tokens":12,"output_tokens":6,"cache_creation_input_tokens":null,"speed":"standard","inference_geo":"us"}}
+            """);
+
+        Assert.Equal(new TokenCounts(Input: 19, Output: 10), chat.Reported?.Total);
+        Assert.Equal(new TokenCounts(Input: 36, Output: 87), responses.Reported?.Total);
+        Assert.Equal(new TokenCounts(Input: 12, Output: 6), messages.Reported?.Total);
+        Assert.True(messages.Reported?.UsInference);
+    }
+
+    [Fact]
+    public void Audio_tokens_are_noticed()
+    {
+        var reader = ReadBody(new OpenAIChatUsageReader(), """
+            {"model":"gpt-4o","usage":{"prompt_tokens":19,"completion_tokens":10,"prompt_tokens_details":{"audio_tokens":9}}}
+            """);
+
+        Assert.True(reader.Reported?.HasAudioTokens);
+    }
+
+    [Theory]
+    [InlineData("""data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}""")]
+    public void Errors_inside_a_stream_are_noticed(string data)
+    {
+        Assert.True(ReadStream(new AnthropicUsageReader(), data, 10).SawError);
+        Assert.True(ReadStream(new OpenAIResponsesUsageReader(), data, 10).SawError);
+        Assert.True(ReadStream(new OpenAIChatUsageReader(), data, 10).SawError);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("{\"usage\":{\"prompt_tokens\":\"many\"}}")]
+    public void Garbage_is_reported_as_missing_usage(string body) =>
+        Assert.Null(ReadBody(new OpenAIChatUsageReader(), body).Reported);
+}
