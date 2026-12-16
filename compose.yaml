@@ -1,0 +1,22 @@
+name: llm-meter
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: llm_meter
+      # Local development only: the port is bound to loopback.
+      POSTGRES_PASSWORD: local-dev-only
+      POSTGRES_DB: llm_meter
+    ports:
+      - "127.0.0.1:5142:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U llm_meter"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  postgres-data:
