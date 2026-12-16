@@ -198,6 +198,11 @@ namespace LlmMeter.Gateway.Data.Migrations
                         .HasColumnType("character varying(16)")
                         .HasColumnName("provider");
 
+                    b.Property<decimal?>("ProviderReportedCostUsd")
+                        .HasPrecision(20, 12)
+                        .HasColumnType("numeric(20,12)")
+                        .HasColumnName("provider_reported_cost_usd");
+
                     b.Property<long?>("ReasoningTokens")
                         .HasColumnType("bigint")
                         .HasColumnName("reasoning_tokens");

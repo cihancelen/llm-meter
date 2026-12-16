@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-16.4",
+  "version": "2026-12-16.5",
   "currency": "USD",
   "unit": "per 1,000,000 tokens",
   "providers": [
@@ -648,6 +648,13 @@
           }
         }
       ]
+    },
+    {
+      "provider": "perplexity",
+      "sourceUrl": "https://docs.perplexity.ai/getting-started/pricing",
+      "checkedOn": "2026-12-16",
+      "note": "Perplexity ended support for Sonar Chat Completions on 2026-09-27 and no longer publishes Sonar prices, request fees or the default search context size, so no Sonar model is priced here. A model added here needs requestFeePerThousand by context size and, if documented, defaultSearchContext.",
+      "models": []
     },
     {
       "provider": "google",

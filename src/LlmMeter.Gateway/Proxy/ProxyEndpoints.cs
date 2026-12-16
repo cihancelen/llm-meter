@@ -74,6 +74,11 @@ public static class ProxyEndpoints
         zai.MapMetered(MeteredApi.ZaiChatCompletions);
         zai.MapMetered(MeteredApi.ZaiChatCompletions, "/api/paas/v4/chat/completions");
 
+        // The OpenAI SDK with base URL ".../perplexity" posts to /chat/completions, like Perplexity's own examples.
+        var perplexity = endpoints.MapProviderGroup(Provider.Perplexity);
+        perplexity.MapMetered(MeteredApi.PerplexityChatCompletions);
+        perplexity.MapMetered(MeteredApi.PerplexitySonar);
+
         endpoints.MapProviderGroup(Provider.Google).MapVertex();
 
         var anthropic = endpoints.MapProviderGroup(Provider.Anthropic);

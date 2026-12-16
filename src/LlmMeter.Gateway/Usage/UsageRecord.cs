@@ -83,6 +83,12 @@ public sealed class UsageRecord
     public decimal? CostUsd { get; init; }
 
     /// <summary>
+    /// The cost the provider stated in its response, if it states one (Perplexity does). Kept next to
+    /// <see cref="CostUsd"/> for comparison, and never counted in totals or budgets: what it covers is not documented.
+    /// </summary>
+    public decimal? ProviderReportedCostUsd { get; init; }
+
+    /// <summary>
     /// What this request counted against budgets: the cost if known, otherwise the amount reserved for
     /// it. Stored so the ledger can be rebuilt after a restart.
     /// </summary>
