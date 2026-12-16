@@ -1,3 +1,4 @@
+using LlmMeter.Gateway.Security;
 using System.Net;
 using System.Net.Http.Json;
 using LlmMeter.Gateway.Apps;
@@ -20,5 +21,23 @@ public sealed class AdminTests(TestEnvironment environment)
             Assert.Single(responses, r => r.StatusCode == HttpStatusCode.OK);
             Assert.Equal(11, responses.Count(r => r.StatusCode == HttpStatusCode.BadRequest));
         }
+    }
+
+    [Fact]
+    public async Task Guessing_the_admin_key_locks_the_address_out_even_for_the_right_key()
+    {
+        await using var gateway = environment.StartGateway();
+        using var guesser = gateway.CreateClient();
+
+        for (var i = 0; i < AdminKeyThrottle.MaxFailedAttempts; i++)
+        {
+            using var wrong = new HttpRequestMessage(HttpMethod.Get, "/api/meta") { Headers = { { "Authorization", $"Bearer wrong-key-{i:00}-guessing" } } };
+            Assert.Equal(HttpStatusCode.Unauthorized, (await guesser.SendAsync(wrong)).StatusCode);
+        }
+
+        using var locked = await gateway.Admin.GetAsync("/api/meta");
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, locked.StatusCode);
+        Assert.Equal(AdminKeyThrottle.Window, locked.Headers.RetryAfter!.Delta);
     }
 }

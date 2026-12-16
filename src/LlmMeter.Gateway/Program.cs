@@ -48,6 +48,7 @@ services.AddProxy(builder.Configuration);
 services.AddOptions<HostOptions>().Configure<IOptions<ProxyOptions>>((host, proxy) =>
     host.ShutdownTimeout = proxy.Value.ShutdownDrain + ProxyOptions.RecordFlushAllowance);
 
+services.AddSingleton<AdminKeyThrottle>();
 services.AddAuthentication()
     .AddScheme<AuthenticationSchemeOptions, GatewayKeyAuthentication>(GatewayKeyAuthentication.SchemeName, null)
     .AddScheme<AuthenticationSchemeOptions, AdminKeyAuthentication>(AdminKeyAuthentication.SchemeName, null);
