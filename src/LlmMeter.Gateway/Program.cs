@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using LlmMeter.Gateway.Apps;
+using LlmMeter.Gateway.Budgets;
 using LlmMeter.Gateway.Data;
 using LlmMeter.Gateway.Security;
 using LlmMeter.Gateway.Usage;
@@ -18,6 +19,7 @@ services.AddProblemDetails();
 
 services.AddSingleton(TimeProvider.System);
 services.AddSingleton<AppDirectory>();
+services.AddSingleton<BudgetLedger>();
 services.AddSingleton<UsageRecorder>();
 services.AddHostedService(provider => provider.GetRequiredService<UsageRecorder>());
 
@@ -42,6 +44,7 @@ app.MapGet("/healthz", () => "ok");
 
 var admin = app.MapGroup("/api").RequireAuthorization(AdminKeyAuthentication.SchemeName);
 admin.MapAppEndpoints();
+admin.MapBudgetEndpoints();
 
 app.Run();
 
@@ -50,7 +53,10 @@ static async Task LoadStateAsync(IServiceProvider provider, CancellationToken ca
 {
     await using var scope = provider.CreateAsyncScope();
     var db = scope.ServiceProvider.GetRequiredService<MeterDbContext>();
+    var ledger = provider.GetRequiredService<BudgetLedger>();
 
     await db.Database.MigrateAsync(cancellationToken);
     await provider.GetRequiredService<AppDirectory>().ReloadAsync(cancellationToken);
+    await ledger.ReloadBudgetsAsync(db, cancellationToken);
+    await ledger.LoadSpendAsync(db, provider.GetRequiredService<TimeProvider>().GetUtcNow(), cancellationToken);
 }
