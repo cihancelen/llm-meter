@@ -1,0 +1,66 @@
+using System.Text;
+using System.Text.Json;
+using LlmMeter.Gateway.Proxy;
+
+namespace LlmMeter.Tests.Proxy;
+
+public class RequestInspectionTests
+{
+    private static RequestInspection? Read(string json) => RequestInspection.Read(Encoding.UTF8.GetBytes(json));
+
+    private static string Inject(string json, out bool injected) =>
+        Encoding.UTF8.GetString(Read(json)!.WithStreamUsage(out injected).Span);
+
+    [Fact]
+    public void Reads_root_properties_and_ignores_the_same_names_deeper_down()
+    {
+        var request = Read("""{"messages":[{"model":"nested","stream":false}],"model":"gpt-6-luna","stream":true,"max_completion_tokens":50}""")!;
+
+        Assert.Equal("gpt-6-luna", request.Model);
+        Assert.True(request.Stream);
+        Assert.Equal(50, request.MaxOutputTokens);
+        Assert.False(request.Background);
+    }
+
+    [Theory]
+    [InlineData("""{"stream":true,"model":"m"}""", """{"stream_options":{"include_usage":true},"stream":true,"model":"m"}""")]
+    [InlineData("""{"stream":true,"stream_options":{}}""", """{"stream":true,"stream_options":{"include_usage":true}}""")]
+    [InlineData("""{"stream_options": { "include_obfuscation":false},"stream":true}""", """{"stream_options": {"include_usage":true, "include_obfuscation":false},"stream":true}""")]
+    public void Asks_for_stream_usage_by_inserting_bytes(string json, string expected)
+    {
+        var result = Inject(json, out var injected);
+
+        Assert.True(injected);
+        Assert.Equal(expected, result);
+        using var _ = JsonDocument.Parse(result);
+    }
+
+    [Theory]
+    [InlineData("""{"model":"m"}""")]
+    [InlineData("""{"model":"m","stream":false}""")]
+    [InlineData("""{"stream":true,"stream_options":{"include_usage":true}}""")]
+    [InlineData("""{"stream":true,"stream_options":{"include_usage":false}}""")]
+    [InlineData("""{"stream":true,"stream_options":null}""")]
+    public void Leaves_other_bodies_alone(string json)
+    {
+        Assert.Equal(json, Inject(json, out var injected));
+        Assert.False(injected);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("[]")]
+    [InlineData("{\"model\":\"m\"")]
+    public void Rejects_what_is_not_a_json_object(string json) => Assert.Null(Read(json));
+
+    [Fact]
+    public void Embedded_files_count_as_a_flat_amount()
+    {
+        var image = Convert.ToBase64String(new byte[300_000]);
+        var withImage = Read($$"""{"model":"m","image_url":"data:image/png;base64,{{image}}"}""")!;
+        var withText = Read($$"""{"model":"m","content":"{{string.Concat(Enumerable.Repeat("word ", 80_000))}}"}""")!;
+
+        Assert.InRange(withImage.EstimateInputTokens(4), 1_500, 1_600);
+        Assert.InRange(withText.EstimateInputTokens(4), 100_000, 100_100);
+    }
+}

@@ -1,0 +1,373 @@
+using System.Buffers;
+using System.Diagnostics;
+using System.Globalization;
+using LlmMeter.Gateway.Apps;
+using LlmMeter.Gateway.Budgets;
+using LlmMeter.Gateway.Pricing;
+using LlmMeter.Gateway.Usage;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Options;
+
+namespace LlmMeter.Gateway.Proxy;
+
+/// <summary>
+/// Handles one metered request: check the budget, forward, copy the answer to the client as it arrives
+/// while reading usage from the same bytes, then settle the budget and queue a usage record.
+/// </summary>
+/// <remarks>
+/// There are deliberately no retries. The client's SDK already retries, and repeating a request that
+/// may have been processed would pay for it twice.
+/// </remarks>
+public sealed class MeteredProxy(
+    UpstreamClient upstream,
+    PriceBook prices,
+    BudgetLedger ledger,
+    UsageRecorder recorder,
+    ShutdownDrain drain,
+    TimeProvider clock,
+    IOptions<ProxyOptions> options,
+    ILogger<MeteredProxy> logger)
+{
+    public const string RequestIdHeader = "X-Meter-Request-Id";
+    private const int BufferSize = 16 * 1024;
+    private const int MaxBufferedBody = 32 * 1024 * 1024;
+
+    public async Task HandleAsync(HttpContext context, MeteredApi api)
+    {
+        var app = context.Features.GetRequiredFeature<AppIdentity>();
+        var id = Guid.CreateVersion7();
+        context.Response.Headers[RequestIdHeader] = id.ToString();
+
+        if (!upstream.IsConfigured(api.Provider))
+        {
+            await new GatewayError(503, "provider_not_configured", $"LLM Meter has no API key for {api.Provider}.").WriteAsync(context, api.Provider);
+            return;
+        }
+
+        if (!Attribution.TryRead(context.Request.Headers, Attribution.UserHeader, out var user)
+            || !Attribution.TryRead(context.Request.Headers, Attribution.FeatureHeader, out var feature))
+        {
+            await new GatewayError(400, "invalid_attribution", $"{Attribution.UserHeader} and {Attribution.FeatureHeader} can have at most {Attribution.MaxLength} characters.")
+                .WriteAsync(context, api.Provider);
+            return;
+        }
+
+        var body = await ReadBodyAsync(context.Request);
+        if (RequestInspection.Read(body) is not { Model: { Length: > 0 and <= UsageRecorder.MaxModelLength } model } inspection || model.Any(char.IsControl))
+        {
+            await new GatewayError(400, "invalid_body", "The body must be a JSON object with a valid \"model\".").WriteAsync(context, api.Provider);
+            return;
+        }
+
+        if (inspection.Background)
+        {
+            await new GatewayError(400, "background_not_supported", "Background responses finish after the HTTP response, so LLM Meter cannot see their usage.")
+                .WriteAsync(context, api.Provider);
+            return;
+        }
+
+        var exchange = new Exchange(id, api, app, user, feature, model, inspection, clock.GetUtcNow());
+        var estimate = prices.Quote(api.Provider, EstimateUsage(exchange, ReservedOutputTokens(inspection)));
+        if (estimate.Status == PricingStatus.Unpriced && options.Value.RejectUnpricedModels)
+        {
+            await new GatewayError(400, "unpriced_model", $"{estimate.UnpricedReason} LLM Meter is set to reject models without a price.").WriteAsync(context, api.Provider);
+            return;
+        }
+
+        var owner = new SpendOwner(app.Id, user ?? "", feature ?? "");
+        if (ledger.TryReserve(owner, exchange.StartedAt, estimate.CostUsd ?? 0m, out var reservation) is { } denial)
+        {
+            exchange.StatusCode = StatusCodes.Status429TooManyRequests;
+            exchange.Outcome = RequestOutcome.BudgetBlocked;
+            exchange.Note = Describe(denial);
+            Finish(exchange, reservation: null);
+            await BudgetError(denial, exchange).WriteAsync(context, api.Provider);
+            return;
+        }
+
+        try
+        {
+            await ForwardAsync(context, exchange, body);
+        }
+        finally
+        {
+            Finish(exchange, reservation);
+        }
+    }
+
+    private async Task ForwardAsync(HttpContext context, Exchange exchange, ReadOnlyMemory<byte> body)
+    {
+        var provider = exchange.Api.Provider;
+        if (exchange.Api == MeteredApi.ChatCompletions && exchange.App.InjectStreamUsage)
+        {
+            body = exchange.Inspection.WithStreamUsage(out _);
+        }
+
+        // Passing RequestAborted on means a client that hangs up also stops the generation it no longer wants.
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, drain.Token);
+        cancellation.CancelAfter(options.Value.UpstreamIdleTimeout);
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await upstream.SendAsync(context.Request, provider, exchange.Api.Path, body, cancellation.Token);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+        {
+            await FailBeforeResponseAsync(context, exchange, exception);
+            return;
+        }
+
+        using (response)
+        {
+            exchange.TimeToFirstByte = exchange.Elapsed;
+            exchange.StatusCode = (int)response.StatusCode;
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            {
+                // The gateway's own key was refused. The provider's message can quote parts of that key, so it stays here.
+                logger.LogError("{Provider} rejected the configured API key", provider);
+                exchange.Outcome = RequestOutcome.UpstreamError;
+                exchange.Note = "The provider rejected the gateway's API key.";
+                await new GatewayError(502, "provider_rejected_key", $"{provider} rejected the API key configured in LLM Meter.").WriteAsync(context, provider);
+                return;
+            }
+
+            UpstreamClient.CopyHead(response, context.Response);
+            context.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+            await CopyBodyAsync(context, exchange, response, cancellation);
+        }
+    }
+
+    /// <summary>Client first, metering second: each chunk is written and flushed before its usage is looked at.</summary>
+    private async Task CopyBodyAsync(HttpContext context, Exchange exchange, HttpResponseMessage response, CancellationTokenSource cancellation)
+    {
+        var isEventStream = response.Content.Headers.ContentType?.MediaType == "text/event-stream";
+        var events = new SseEventSplitter(exchange.Usage.ReadEvent);
+        var json = new ArrayBufferWriter<byte>();
+        var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        var completed = false;
+        try
+        {
+            await context.Response.StartAsync(cancellation.Token);
+            await using var source = await response.Content.ReadAsStreamAsync(cancellation.Token);
+            int count;
+            while ((count = await source.ReadAsync(buffer, cancellation.Token)) > 0)
+            {
+                cancellation.CancelAfter(options.Value.UpstreamIdleTimeout);
+                var chunk = buffer.AsMemory(0, count);
+                await context.Response.Body.WriteAsync(chunk, cancellation.Token);
+                await context.Response.Body.FlushAsync(cancellation.Token);
+
+                if (isEventStream)
+                {
+                    events.Push(chunk.Span);
+                }
+                else if (json.WrittenCount + count <= MaxBufferedBody)
+                {
+                    json.Write(chunk.Span);
+                }
+            }
+
+            completed = true;
+        }
+        catch (Exception exception) when (exception is IOException or HttpRequestException or OperationCanceledException)
+        {
+            MarkInterrupted(context, exchange);
+
+            // The status line is long gone. Closing the connection is the only way to tell the client that this is not the end.
+            context.Abort();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        if (isEventStream)
+        {
+            events.Complete();
+        }
+        else if (completed)
+        {
+            exchange.Usage.ReadBody(json.WrittenMemory);
+        }
+
+        exchange.ReceivedStream = isEventStream;
+        if (completed)
+        {
+            var failed = !response.IsSuccessStatusCode || exchange.Usage.SawError;
+            exchange.Outcome = failed ? RequestOutcome.UpstreamError : RequestOutcome.Completed;
+        }
+    }
+
+    private async Task FailBeforeResponseAsync(HttpContext context, Exchange exchange, Exception exception)
+    {
+        MarkInterrupted(context, exchange);
+        if (exchange.Outcome == RequestOutcome.ClientDisconnected)
+        {
+            exchange.StatusCode = StatusCodes.Status499ClientClosedRequest;
+            return;
+        }
+
+        // Only a failed connection proves that the provider never saw the request and cannot bill for it.
+        exchange.NeverSent = exception is HttpRequestException
+        {
+            HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.SecureConnectionError,
+        };
+
+        var timedOut = exception is OperationCanceledException;
+        exchange.StatusCode = timedOut ? StatusCodes.Status504GatewayTimeout : StatusCodes.Status502BadGateway;
+        logger.LogWarning("No answer from {Provider} for request {Id}: {Error}", exchange.Api.Provider, exchange.Id, exception.GetType().Name);
+        await new GatewayError(exchange.StatusCode, timedOut ? "provider_timeout" : "provider_unreachable", $"{exchange.Api.Provider} did not answer.") { ShouldRetry = exchange.NeverSent }
+            .WriteAsync(context, exchange.Api.Provider);
+    }
+
+    private void MarkInterrupted(HttpContext context, Exchange exchange)
+    {
+        (exchange.Outcome, exchange.Note) = context.RequestAborted.IsCancellationRequested
+            ? (RequestOutcome.ClientDisconnected, "The client disconnected before the response ended.")
+            : drain.Token.IsCancellationRequested
+                ? (RequestOutcome.UpstreamInterrupted, "The gateway shut down before the response ended.")
+                : (RequestOutcome.UpstreamInterrupted, "The provider connection ended early or timed out.");
+    }
+
+    private void Finish(Exchange exchange, BudgetLedger.Reservation? reservation)
+    {
+        var (status, usage) = ResolveUsage(exchange);
+        var quote = status switch
+        {
+            UsageStatus.None => new PriceQuote(PricingStatus.NotBilled, 0m, null, null),
+            UsageStatus.Unknown => PriceQuote.Unpriced("The provider may have billed this request, but no usage was received."),
+            _ => prices.Quote(exchange.Api.Provider, usage!),
+        };
+
+        // With no known cost the reserved estimate stands, so broken requests still count against budgets.
+        var charge = quote.CostUsd ?? reservation?.EstimateUsd ?? 0m;
+        reservation?.Settle(charge);
+
+        var tokens = usage?.Total;
+        recorder.Record(new UsageRecord
+        {
+            Id = exchange.Id,
+            AppId = exchange.App.Id,
+            UserId = exchange.User,
+            Feature = exchange.Feature,
+            Provider = exchange.Api.Provider,
+            Endpoint = exchange.Api.Name,
+            RequestedModel = exchange.Model,
+            ServedModel = Truncate(exchange.Usage.Model),
+            Streamed = exchange.Inspection.Stream,
+            StartedAt = exchange.StartedAt,
+            DurationMs = (int)exchange.Elapsed.TotalMilliseconds,
+            TimeToFirstByteMs = (int?)exchange.TimeToFirstByte?.TotalMilliseconds,
+            StatusCode = exchange.StatusCode,
+            Outcome = exchange.Outcome,
+            UsageStatus = status,
+            InputTokens = tokens?.Input,
+            CachedInputTokens = tokens?.CachedInput,
+            CacheWriteTokens = tokens?.CacheWriteShort + tokens?.CacheWriteLong,
+            OutputTokens = tokens?.Output,
+            ReasoningTokens = tokens?.Reasoning,
+            PricingStatus = quote.Status,
+            CostUsd = quote.CostUsd,
+            BudgetChargeUsd = charge,
+            PriceSnapshot = quote.Snapshot,
+            Note = exchange.Note ?? quote.UnpricedReason,
+        });
+    }
+
+    private static (UsageStatus Status, ProviderUsage? Usage) ResolveUsage(Exchange exchange)
+    {
+        if (exchange.Outcome == RequestOutcome.BudgetBlocked || exchange.NeverSent)
+        {
+            return (UsageStatus.None, null);
+        }
+
+        if (exchange.Usage.Reported is { } reported)
+        {
+            return (UsageStatus.Reported, reported);
+        }
+
+        if (exchange.TimeToFirstByte is not null && exchange.StatusCode is < 200 or > 299)
+        {
+            return (UsageStatus.None, null);
+        }
+
+        if (!exchange.ReceivedStream)
+        {
+            return (UsageStatus.Unknown, null);
+        }
+
+        // The stream ended without final usage. What was generated up to here was streamed, so its length is a fair guess.
+        exchange.Note ??= "The stream contained no usage, so tokens are estimated from its length.";
+        var output = (long)Math.Ceiling(exchange.Usage.ObservedOutputChars / exchange.Api.BytesPerToken);
+        return (UsageStatus.Estimated, EstimateUsage(exchange, output));
+    }
+
+    private static ProviderUsage EstimateUsage(Exchange exchange, long outputTokens)
+    {
+        var input = exchange.Usage.EarlyInput ?? new TokenCounts(Input: exchange.Inspection.EstimateInputTokens(exchange.Api.BytesPerToken));
+        return new ProviderUsage([new ModelCall(exchange.Usage.Model ?? exchange.Model, input with { Output = outputTokens })]);
+    }
+
+    private long ReservedOutputTokens(RequestInspection inspection) =>
+        Math.Clamp(inspection.MaxOutputTokens ?? long.MaxValue, 0, options.Value.MaxReservedOutputTokens);
+
+    private static GatewayError BudgetError(BudgetDenial denial, Exchange exchange) => denial.IsExhausted
+        ? new GatewayError(429, "budget_exceeded", $"{Describe(denial)} It resets at {denial.ResetsAt:yyyy-MM-dd HH:mm} UTC.")
+        {
+            RetryAfter = denial.ResetsAt - exchange.StartedAt,
+        }
+        : new GatewayError(429, "budget_reserved", $"{Describe(denial)} Try again when one of them has finished.")
+        {
+            RetryAfter = TimeSpan.FromSeconds(2),
+            ShouldRetry = true,
+        };
+
+    private static string Describe(BudgetDenial denial)
+    {
+        var subject = denial.Budget.Scope switch
+        {
+            BudgetScope.App => "this app",
+            var scope when denial.Subject.Length == 0 => $"requests without a {scope.ToString().ToLowerInvariant()}",
+            var scope => $"{scope.ToString().ToLowerInvariant()} '{denial.Subject}'",
+        };
+        var budget = $"{denial.Budget.Period} budget of ${denial.Budget.LimitUsd.ToString("0.00##", CultureInfo.InvariantCulture)} for {subject}";
+        return denial.IsExhausted ? $"{budget} is used up." : $"{budget} is fully reserved by requests still running.";
+    }
+
+    private static string? Truncate(string? model) =>
+        model?.Length > UsageRecorder.MaxModelLength ? model[..UsageRecorder.MaxModelLength] : model;
+
+    private static async Task<ReadOnlyMemory<byte>> ReadBodyAsync(HttpRequest request)
+    {
+        // The header is only a claim, so it may suggest a buffer size but not a huge one.
+        var buffer = new MemoryStream((int)Math.Min(request.ContentLength ?? 0, 1024 * 1024));
+        await request.Body.CopyToAsync(buffer, request.HttpContext.RequestAborted);
+        return buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
+    }
+
+    /// <summary>Everything learned about one request between arrival and its usage record.</summary>
+    private sealed class Exchange(
+        Guid id, MeteredApi api, AppIdentity app, string? user, string? feature, string model, RequestInspection inspection, DateTimeOffset startedAt)
+    {
+        private readonly long _startTimestamp = Stopwatch.GetTimestamp();
+
+        public Guid Id => id;
+        public MeteredApi Api => api;
+        public AppIdentity App => app;
+        public string? User => user;
+        public string? Feature => feature;
+        public string Model => model;
+        public RequestInspection Inspection => inspection;
+        public DateTimeOffset StartedAt => startedAt;
+        public TimeSpan Elapsed => Stopwatch.GetElapsedTime(_startTimestamp);
+        public UsageReader Usage { get; } = api.CreateUsageReader();
+
+        public TimeSpan? TimeToFirstByte { get; set; }
+        public int StatusCode { get; set; }
+        public RequestOutcome Outcome { get; set; } = RequestOutcome.UpstreamInterrupted;
+        public bool NeverSent { get; set; }
+        public bool ReceivedStream { get; set; }
+        public string? Note { get; set; }
+    }
+}

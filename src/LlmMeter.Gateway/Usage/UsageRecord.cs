@@ -9,8 +9,8 @@ public enum RequestOutcome
     /// <summary>The provider answered with an error status, or reported an error inside the stream.</summary>
     UpstreamError,
 
-    /// <summary>No usable answer: connection refused, reset or timed out.</summary>
-    UpstreamUnreachable,
+    /// <summary>No answer or an incomplete one: connection refused, reset or timed out, or the gateway shut down.</summary>
+    UpstreamInterrupted,
 
     ClientDisconnected,
 
