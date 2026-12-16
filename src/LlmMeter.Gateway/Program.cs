@@ -51,6 +51,15 @@ await LoadStateAsync(app.Services, app.Lifetime.ApplicationStopping);
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+
+// The built dashboard. Its key is readable by any script on the page, so only the page's own scripts may run.
+app.UseDefaultFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = file => file.Context.Response.Headers.ContentSecurityPolicy =
+        "default-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+});
+
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseRateLimiter();
