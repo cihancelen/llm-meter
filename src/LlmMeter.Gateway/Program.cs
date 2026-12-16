@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using LlmMeter.Gateway.Apps;
 using LlmMeter.Gateway.Budgets;
 using LlmMeter.Gateway.Data;
+using LlmMeter.Gateway.Demo;
 using LlmMeter.Gateway.Pricing;
 using LlmMeter.Gateway.Proxy;
 using LlmMeter.Gateway.Reports;
@@ -62,6 +63,10 @@ var admin = app.MapGroup("/api").RequireAuthorization(AdminKeyAuthentication.Sch
 admin.MapAppEndpoints();
 admin.MapBudgetEndpoints();
 admin.MapReportEndpoints();
+if (app.Environment.IsDevelopment())
+{
+    admin.MapDemoHistory();
+}
 
 app.Run();
 
