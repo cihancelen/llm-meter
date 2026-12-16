@@ -40,6 +40,13 @@ public sealed record MeteredApi(Provider Provider, string Path, string Name, Fun
     public static readonly MeteredApi PerplexitySonar =
         new(Provider.Perplexity, "/v1/sonar", "chat.completions", () => new PerplexityUsageReader());
 
+    /// <summary>Perplexity's Agent API. <c>/v1/responses</c> is the same endpoint under the name OpenAI's SDK uses.</summary>
+    public static readonly MeteredApi PerplexityAgent =
+        new(Provider.Perplexity, "/v1/agent", "agent", () => new PerplexityAgentUsageReader()) { IsAgentRun = true };
+
+    public static readonly MeteredApi PerplexityResponses =
+        new(Provider.Perplexity, "/v1/responses", "agent", () => new PerplexityAgentUsageReader()) { IsAgentRun = true };
+
     public static readonly MeteredApi Messages =
         new(Provider.Anthropic, "/v1/messages", "messages", () => new AnthropicUsageReader());
 
@@ -54,6 +61,13 @@ public sealed record MeteredApi(Provider Provider, string Path, string Name, Fun
 
     /// <summary>The provider documents the endpoint as free. Requests are recorded, but never priced or reserved.</summary>
     public bool IsFree { get; init; }
+
+    /// <summary>
+    /// One request runs several model and tool calls that the provider chooses (Perplexity's Agent API). It is
+    /// reserved by <see cref="Pricing.PriceBook.QuoteAgentRun"/>, and a stream that ends without usage has an
+    /// unknown cost instead of an estimate, because its tool fees cannot be seen in the text.
+    /// </summary>
+    public bool IsAgentRun { get; init; }
 
     /// <summary>The model the provider uses when a request names none.</summary>
     public string? DefaultModel { get; init; }

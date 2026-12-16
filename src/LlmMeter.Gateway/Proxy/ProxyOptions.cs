@@ -23,6 +23,12 @@ public sealed class ProxyOptions
     public int MaxReservedOutputTokens { get; init; } = 2_000;
 
     /// <summary>
+    /// Most steps of an agent run (Perplexity's Agent API) that a budget reservation counts. Effort levels allow
+    /// up to 300, and reserving all of them would lock a budget for one request.
+    /// </summary>
+    public int MaxReservedAgentSteps { get; init; } = 10;
+
+    /// <summary>
     /// Refuse models without a known price, because budgets cannot see what they cost. When not set, this
     /// is on everywhere except in Development.
     /// </summary>

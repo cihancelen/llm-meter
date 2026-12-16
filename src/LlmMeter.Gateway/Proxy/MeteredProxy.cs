@@ -62,7 +62,7 @@ public sealed class MeteredProxy(
 
         var body = await ReadBodyAsync(context.Request);
         var inspection = RequestInspection.Read(body);
-        var model = target?.Model ?? inspection?.Model ?? api.DefaultModel;
+        var model = target?.Model ?? inspection?.Model ?? (api.IsAgentRun ? AgentModelLabel(inspection) : null) ?? api.DefaultModel;
         if (inspection is null || model is not { Length: > 0 and <= UsageRecorder.MaxModelLength } || model.Any(char.IsControl))
         {
             await new GatewayError(400, "invalid_body", "The request must have a JSON object as its body and name a valid model.").WriteAsync(context, api.Provider);
@@ -84,7 +84,9 @@ public sealed class MeteredProxy(
         }
 
         var exchange = new Exchange(id, api, target?.Path ?? api.Path, target?.Stream ?? inspection.Stream, app, user, feature, model, inspection, clock.GetUtcNow());
-        var estimate = Price(exchange, EstimateUsage(exchange, ReservedOutputTokens(api, inspection)));
+        var estimate = api.IsAgentRun
+            ? prices.QuoteAgentRun(AgentPlan(exchange), exchange.StartedAt)
+            : Price(exchange, EstimateUsage(exchange, ReservedOutputTokens(api, inspection)));
         if (estimate.Status == PricingStatus.Unpriced && options.Value.RejectUnpricedModels == true)
         {
             await new GatewayError(
@@ -314,7 +316,7 @@ public sealed class MeteredProxy(
             ProviderReportedCostUsd = reported,
             BudgetChargeUsd = charge,
             PriceSnapshot = quote.Snapshot,
-            Note = exchange.Note ?? quote.UnpricedReason,
+            Note = exchange.Note ?? quote.UnpricedReason ?? quote.Note,
         });
     }
 
@@ -326,6 +328,8 @@ public sealed class MeteredProxy(
 
             // The response's own statement wins; before the call, and if it says nothing, the request's choice counts.
             SearchContext = usage.SearchContext ?? exchange.Inspection.SearchContextSize,
+            Effort = usage.Effort ?? AgentEffort.Name(exchange.Inspection.Effort),
+            SearchType = usage.SearchType ?? exchange.Inspection.SearchType,
         },
         exchange.StartedAt);
 
@@ -351,6 +355,13 @@ public sealed class MeteredProxy(
             return (UsageStatus.Unknown, null);
         }
 
+        if (exchange.Api.IsAgentRun)
+        {
+            // Text length says nothing about the searches, fetches and sandbox time of the run.
+            exchange.Note ??= "The run ended without usage, so its tool calls and tokens are not known.";
+            return (UsageStatus.Unknown, null);
+        }
+
         // The stream ended without final usage. What was generated up to here was streamed, so its length is a fair guess.
         exchange.Note ??= "The stream contained no usage, so tokens are estimated from its length.";
         var output = (long)Math.Ceiling(exchange.Usage.ObservedOutputChars / exchange.Api.BytesPerToken);
@@ -361,6 +372,34 @@ public sealed class MeteredProxy(
     {
         var input = exchange.Usage.EarlyInput ?? new TokenCounts(Input: Math.Min(exchange.Inspection.EstimateInputTokens(exchange.Api.BytesPerToken), exchange.Api.MaxInputTokens));
         return new ProviderUsage([new ModelCall(exchange.Usage.Model ?? exchange.Model, input with { Output = outputTokens })]);
+    }
+
+    /// <summary>What a record shows as the requested model when an effort level or profile chooses it.</summary>
+    private static string? AgentModelLabel(RequestInspection? inspection) => inspection switch
+    {
+        null => null,
+        { Models: [var first, ..] } => first,
+        { Effort: { } effort } => $"effort:{effort}",
+        { HasProfile: true } => "profile",
+        _ => null,
+    };
+
+    private AgentRunPlan AgentPlan(Exchange exchange)
+    {
+        var inspection = exchange.Inspection;
+        var models = inspection.Model is { } model ? [model] : inspection.Models;
+        return new AgentRunPlan(
+            models,
+            inspection.Effort,
+            inspection.HasProfile,
+            inspection.ServiceTier,
+            inspection.MaxSteps,
+            inspection.Tools,
+            inspection.SearchType,
+            InputTokens: inspection.EstimateInputTokens(exchange.Api.BytesPerToken),
+            OutputTokens: options.Value.MaxReservedOutputTokens,
+            MaxOutputTokens: inspection.MaxOutputTokens,
+            StepCap: options.Value.MaxReservedAgentSteps);
     }
 
     private long ReservedOutputTokens(MeteredApi api, RequestInspection inspection) =>
