@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM node:22-alpine AS dashboard
+FROM --platform=$BUILDPLATFORM node:25-alpine AS dashboard
 WORKDIR /repo/dashboard
 RUN corepack enable
 COPY dashboard/package.json dashboard/pnpm-lock.yaml ./
