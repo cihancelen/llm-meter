@@ -7,4 +7,7 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Update="Pricing/pricing.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

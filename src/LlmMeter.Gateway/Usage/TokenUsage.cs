@@ -1,0 +1,46 @@
+namespace LlmMeter.Gateway.Usage;
+
+/// <summary>
+/// Token counts in one vocabulary for both providers. The four input categories never overlap, so
+/// each can be multiplied by its own price. <see cref="Reasoning"/> is the exception: it is the part
+/// of <see cref="Output"/> spent on thinking, kept for display and never billed twice.
+/// </summary>
+public readonly record struct TokenCounts(
+    long Input = 0,
+    long CachedInput = 0,
+    long CacheWriteShort = 0,
+    long CacheWriteLong = 0,
+    long Output = 0,
+    long Reasoning = 0)
+{
+    /// <summary>Everything the model read. Long-context price tiers are decided by this number.</summary>
+    public long PromptLength => Input + CachedInput + CacheWriteShort + CacheWriteLong;
+
+    public static TokenCounts operator +(TokenCounts a, TokenCounts b) => new(
+        a.Input + b.Input,
+        a.CachedInput + b.CachedInput,
+        a.CacheWriteShort + b.CacheWriteShort,
+        a.CacheWriteLong + b.CacheWriteLong,
+        a.Output + b.Output,
+        a.Reasoning + b.Reasoning);
+}
+
+/// <summary>One billed model run. A single HTTP request can contain several (compaction, advisor, fallback).</summary>
+public sealed record ModelCall(string Model, TokenCounts Tokens);
+
+/// <summary>What a provider told us about a finished request, before any price is applied.</summary>
+public sealed record ProviderUsage(IReadOnlyList<ModelCall> Calls)
+{
+    /// <summary>Pricing tier that actually served the request: "standard", "fast", "flex"...</summary>
+    public string Tier { get; init; } = "standard";
+
+    /// <summary>US-only inference, which Anthropic bills with a multiplier.</summary>
+    public bool UsInference { get; init; }
+
+    public int WebSearches { get; init; }
+
+    /// <summary>Audio tokens have their own prices, which the price book does not carry.</summary>
+    public bool HasAudioTokens { get; init; }
+
+    public TokenCounts Total => Calls.Aggregate(default(TokenCounts), (sum, call) => sum + call.Tokens);
+}
