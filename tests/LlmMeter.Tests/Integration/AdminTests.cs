@@ -1,7 +1,7 @@
-using LlmMeter.Gateway.Security;
 using System.Net;
 using System.Net.Http.Json;
 using LlmMeter.Gateway.Apps;
+using LlmMeter.Gateway.Security;
 
 namespace LlmMeter.Tests.Integration;
 
