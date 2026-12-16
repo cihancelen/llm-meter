@@ -1,0 +1,29 @@
+name: prices
+
+# A weekly reminder: fails when a provider's prices in pricing.json were checked more than 60 days ago,
+# the same limit the gateway warns about at startup.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  age:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Prices checked within 60 days
+        run: |
+          python3 - <<'PY'
+          import datetime, json, sys
+          today = datetime.date.today()
+          file = json.load(open("src/LlmMeter.Gateway/Pricing/pricing.json"))
+          old = [(p["provider"], p["checkedOn"]) for p in file["providers"]
+                 if (today - datetime.date.fromisoformat(p["checkedOn"])).days > 60]
+          for provider, checked in old:
+              print(f"::warning::{provider} prices were last checked on {checked}. See CONTRIBUTING.md, 'Updating prices'.")
+          sys.exit(1 if old else 0)
+          PY
