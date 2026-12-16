@@ -29,7 +29,7 @@ public static class DemoHistoryEndpoint
         foreach (var call in calls)
         {
             var tokens = new TokenCounts(Input: call.InputTokens, CachedInput: call.CachedInputTokens, Output: call.OutputTokens);
-            var quote = prices.Quote(call.Provider, new ProviderUsage([new ModelCall(call.Model, tokens)]));
+            var quote = prices.Quote(call.Provider, new ProviderUsage([new ModelCall(call.Model, tokens)]), call.StartedAt);
             db.UsageRecords.Add(new UsageRecord
             {
                 Id = Guid.CreateVersion7(call.StartedAt),

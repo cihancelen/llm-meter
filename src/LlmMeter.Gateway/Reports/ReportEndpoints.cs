@@ -150,7 +150,7 @@ public static class ReportEndpoints
 
     private static MetaResponse Meta(PriceBook prices, UpstreamClient upstream, IOptions<ProxyOptions> options) => new(
         prices.File.Version,
-        [.. prices.File.Providers.Select(p =>
+        [.. prices.File.Providers.Where(p => options.Value.Providers.ContainsKey(p.Provider)).Select(p =>
         {
             var host = options.Value.Providers[p.Provider].BaseUrl.Host;
             var official = host is "api.openai.com" or "api.anthropic.com" or "api.z.ai";

@@ -11,10 +11,26 @@ public sealed record ProviderPrices(
     decimal? WebSearchPerThousand,
     IReadOnlyList<ModelPrices> Models);
 
+/// <param name="UsInferenceMultiplier">Applied when Anthropic ran the model in the US only.</param>
+/// <param name="NonGlobalMultiplier">Applied when Google ran the model in a region instead of the global endpoint.</param>
+/// <param name="WebSearchPerThousand">Overrides the provider's price for models with a price of their own.</param>
+/// <param name="AudioInputAtTextRate">True if the provider lists one input price for text and audio. Otherwise audio has no price here.</param>
+/// <param name="Scheduled">Announced price changes, so an introductory price ends on time even if nobody updates this file.</param>
 public sealed record ModelPrices(
     string Id,
     decimal? UsInferenceMultiplier,
-    IReadOnlyDictionary<string, TierPrices> Tiers);
+    decimal? NonGlobalMultiplier,
+    decimal? WebSearchPerThousand,
+    bool AudioInputAtTextRate,
+    IReadOnlyDictionary<string, TierPrices> Tiers,
+    IReadOnlyList<ScheduledPrices>? Scheduled)
+{
+    public IReadOnlyDictionary<string, TierPrices> TiersOn(DateOnly date) =>
+        Scheduled?.Where(change => change.From <= date).MaxBy(change => change.From)?.Tiers ?? Tiers;
+}
+
+/// <param name="From">First day (UTC) on which <paramref name="Tiers"/> replace the earlier prices.</param>
+public sealed record ScheduledPrices(DateOnly From, IReadOnlyDictionary<string, TierPrices> Tiers);
 
 public sealed record TierPrices(TokenRates Rates, LongContextPrices? LongContext);
 

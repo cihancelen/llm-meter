@@ -165,7 +165,7 @@ public class UsageReaderTests
             {"model":"gpt-4o","usage":{"prompt_tokens":19,"completion_tokens":10,"prompt_tokens_details":{"audio_tokens":9}}}
             """);
 
-        Assert.True(reader.Reported?.HasAudioTokens);
+        Assert.True(reader.Reported?.HasAudioInput);
     }
 
     [Theory]
