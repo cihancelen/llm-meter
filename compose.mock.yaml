@@ -1,0 +1,28 @@
+# Points the full stack at the mock provider, so it costs nothing:
+# docker compose -f compose.yaml -f compose.mock.yaml --profile full up -d --build
+
+services:
+  mock:
+    profiles: [full]
+    build:
+      context: .
+      target: mock
+    ports:
+      - "127.0.0.1:${MOCK_PORT:-5143}:8080"
+
+  gateway:
+    depends_on:
+      - mock
+    environment:
+      ConnectionStrings__Postgres: Host=postgres;Database=llm_meter_mock;Username=llm_meter;Password=${POSTGRES_PASSWORD:-local-dev-only}
+      Admin__Key: ${METER_ADMIN_KEY:-mock-stack-admin-key}
+      Proxy__Providers__OpenAI__BaseUrl: http://mock:8080/openai
+      Proxy__Providers__OpenAI__ApiKey: mock-key
+      Proxy__Providers__Anthropic__BaseUrl: http://mock:8080/anthropic
+      Proxy__Providers__Anthropic__ApiKey: mock-key
+      Proxy__Providers__Zai__BaseUrl: http://mock:8080/zai/api/paas/v4
+      Proxy__Providers__Zai__ApiKey: mock-key
+      Proxy__Google__Project: mock-project
+      Proxy__Google__Location: global
+      Proxy__Google__BaseUrl: http://mock:8080/google
+      Proxy__Google__MockAccessToken: mock-key

@@ -1,0 +1,13 @@
+# Only what the Dockerfile needs. Everything else, local secrets included, stays out of the build.
+*
+!global.json
+!.editorconfig
+!Directory.Build.props
+!Directory.Packages.props
+!dashboard
+!src
+**/bin
+**/obj
+**/node_modules
+**/wwwroot
+**/.env*

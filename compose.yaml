@@ -1,15 +1,18 @@
 name: llm-meter
 
+# `docker compose up -d` starts only Postgres, for development.
+# `docker compose --profile full up -d --build` adds the gateway with the settings from .env.
+
 services:
   postgres:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: llm_meter
-      # Local development only: the port is bound to loopback.
-      POSTGRES_PASSWORD: local-dev-only
+      # The default is for local development: the port is bound to loopback.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
       POSTGRES_DB: llm_meter
     ports:
-      - "127.0.0.1:5142:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5142}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -17,6 +20,35 @@ services:
       interval: 2s
       timeout: 3s
       retries: 15
+
+  gateway:
+    profiles: [full]
+    build:
+      context: .
+      target: gateway
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    # Running responses may drain for 20 seconds before the usage records are written.
+    stop_grace_period: 50s
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-5140}:8080"
+    environment:
+      # Not the development database, so demo data and real spend never mix. The gateway creates it.
+      ConnectionStrings__Postgres: Host=postgres;Database=llm_meter_live;Username=llm_meter;Password=${POSTGRES_PASSWORD:-local-dev-only}
+      # The gateway refuses to start without a key of its own.
+      Admin__Key: ${METER_ADMIN_KEY:-}
+      Proxy__RejectUnpricedModels: ${METER_REJECT_UNPRICED_MODELS:-true}
+      # The METER_ prefix keeps keys that happen to be set in your shell from being used by accident.
+      Proxy__Providers__OpenAI__ApiKey: ${METER_OPENAI_API_KEY:-}
+      Proxy__Providers__Anthropic__ApiKey: ${METER_ANTHROPIC_API_KEY:-}
+      Proxy__Providers__Zai__ApiKey: ${METER_ZAI_API_KEY:-}
+      Proxy__Google__Project: ${METER_GOOGLE_PROJECT:-}
+      Proxy__Google__Location: ${METER_GOOGLE_LOCATION:-global}
+      GOOGLE_APPLICATION_CREDENTIALS: ${METER_GOOGLE_CREDENTIALS_FILE:+/run/google-credentials.json}
+    volumes:
+      - ${METER_GOOGLE_CREDENTIALS_FILE:-/dev/null}:/run/google-credentials.json:ro
 
 volumes:
   postgres-data:
