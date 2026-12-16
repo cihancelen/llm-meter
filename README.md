@@ -134,6 +134,11 @@ Some details of Google's JavaScript SDK matter here:
 | `Proxy__UpstreamIdleTimeout` | 00:10:00 | How long a provider may stay silent |
 | `Proxy__ShutdownDrain` | 00:00:20 | How long running responses may continue during shutdown |
 
+## Compare models before switching
+
+[`evals/`](evals/README.md) is a small Python tool that runs your own cases against several models through the gateway.
+It puts quality, cost and latency side by side, stops at a hard cost limit, and says so when there is not enough evidence.
+
 ## How it works
 
 ```
