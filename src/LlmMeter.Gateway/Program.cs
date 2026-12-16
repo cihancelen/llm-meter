@@ -1,23 +1,56 @@
+using System.Text.Json.Serialization;
+using LlmMeter.Gateway.Apps;
 using LlmMeter.Gateway.Data;
+using LlmMeter.Gateway.Security;
 using LlmMeter.Gateway.Usage;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
+var services = builder.Services;
 
-builder.Services.AddDbContextFactory<MeterDbContext>(options => options
-    .UseNpgsql(builder.Configuration.GetConnectionString("Postgres"))
+services.AddDbContextFactory<MeterDbContext>((provider, options) => options
+    .UseNpgsql(provider.GetRequiredService<IConfiguration>().GetConnectionString("Postgres"))
     .UseSnakeCaseNamingConvention());
 
-builder.Services.AddSingleton<UsageRecorder>();
-builder.Services.AddHostedService(services => services.GetRequiredService<UsageRecorder>());
+services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+services.AddProblemDetails();
+
+services.AddSingleton(TimeProvider.System);
+services.AddSingleton<AppDirectory>();
+services.AddSingleton<UsageRecorder>();
+services.AddHostedService(provider => provider.GetRequiredService<UsageRecorder>());
+
+services.AddAuthentication()
+    .AddScheme<AuthenticationSchemeOptions, AdminKeyAuthentication>(AdminKeyAuthentication.SchemeName, null);
+services.AddAuthorizationBuilder()
+    .AddPolicy(AdminKeyAuthentication.SchemeName, policy => policy
+        .AddAuthenticationSchemes(AdminKeyAuthentication.SchemeName)
+        .RequireAuthenticatedUser());
 
 var app = builder.Build();
 
-await using (var db = await app.Services.GetRequiredService<IDbContextFactory<MeterDbContext>>().CreateDbContextAsync())
-{
-    await db.Database.MigrateAsync();
-}
+AdminKeyAuthentication.EnsureConfigured(app.Configuration, app.Environment);
+await LoadStateAsync(app.Services, app.Lifetime.ApplicationStopping);
+
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapGet("/healthz", () => "ok");
 
+var admin = app.MapGroup("/api").RequireAuthorization(AdminKeyAuthentication.SchemeName);
+admin.MapAppEndpoints();
+
 app.Run();
+
+// The proxy answers from memory, so everything it needs is loaded before the first request is accepted.
+static async Task LoadStateAsync(IServiceProvider provider, CancellationToken cancellationToken)
+{
+    await using var scope = provider.CreateAsyncScope();
+    var db = scope.ServiceProvider.GetRequiredService<MeterDbContext>();
+
+    await db.Database.MigrateAsync(cancellationToken);
+    await provider.GetRequiredService<AppDirectory>().ReloadAsync(cancellationToken);
+}
