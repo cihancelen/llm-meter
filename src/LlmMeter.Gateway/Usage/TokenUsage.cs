@@ -56,5 +56,23 @@ public sealed record ProviderUsage(IReadOnlyList<ModelCall> Calls)
     /// <summary>Something was billed on top of the tokens that has no price here. The whole cost is then unknown.</summary>
     public string? UnpricedExtra { get; init; }
 
+    /// <summary>Tool calls billed per use, by the name the provider reports them under (Perplexity's Agent API).</summary>
+    public IReadOnlyDictionary<string, ToolUse>? ToolCalls { get; init; }
+
+    /// <summary>
+    /// The counts are totals over several model calls of one run (an agent loop). A price that changes with the
+    /// prompt length applies to each call, so it cannot be checked on a total that is above the limit.
+    /// </summary>
+    public bool IsRunTotal { get; init; }
+
+    /// <summary>The Agent API effort level that ran the request, without its version ("low" for "low@2026-11-11.0").</summary>
+    public string? Effort { get; init; }
+
+    /// <summary>The <c>search_type</c> the request set on <c>web_search</c>: "web" or "fast".</summary>
+    public string? SearchType { get; init; }
+
     public TokenCounts Total => Calls.Aggregate(default(TokenCounts), (sum, call) => sum + call.Tokens);
 }
+
+/// <param name="DurationMs">Container time, for tools billed by time (Perplexity's sandbox).</param>
+public sealed record ToolUse(long Invocations, long? DurationMs = null);

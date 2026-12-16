@@ -109,8 +109,7 @@ public sealed class ReportTests(TestEnvironment environment) : IAsyncLifetime
 
         Assert.All(meta.Providers, p => Assert.True(p is { HasKey: true, IsOfficial: false }));
 
-        // Perplexity no longer publishes prices for its Sonar models.
-        Assert.All(meta.Providers, p => Assert.Equal(p.Provider != Gateway.Provider.Perplexity, p.PricedModels > 0));
+        Assert.All(meta.Providers, p => Assert.True(p.PricedModels > 0));
         Assert.Equal(Enum.GetValues<Gateway.Provider>().Order(), meta.Providers.Select(p => p.Provider).Order());
         Assert.True(meta.UnpricedModelsAllowed); // These tests run in Development.
     }
