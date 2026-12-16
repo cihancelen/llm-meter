@@ -23,7 +23,7 @@ public sealed record MockRequest(string Model, bool Stream, bool IncludeUsage, M
         var headers = context.Request.Headers;
         var target = (context.Request.RouteValues["target"] as string)?.Split(':'); // Vertex AI: "model:action".
         return new MockRequest(
-            Model: target is null ? root.GetProperty("model").GetString()! : target[0],
+            Model: target is not null ? target[0] : root.TryGetProperty("model", out var model) ? model.GetString()! : "",
             Stream: target is not null ? target[1] == "streamGenerateContent" : root.TryGetProperty("stream", out var stream) && stream.ValueKind == JsonValueKind.True,
             IncludeUsage: root.TryGetProperty("stream_options", out var options)
                 && options.ValueKind == JsonValueKind.Object

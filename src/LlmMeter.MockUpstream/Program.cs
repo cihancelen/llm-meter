@@ -9,6 +9,7 @@ var app = builder.Build();
 Map("/openai/v1/chat/completions", new ChatCompletionsResponder());
 Map("/openai/v1/responses", new ResponsesResponder());
 Map("/openai/v1/embeddings", new EmbeddingsResponder());
+Map("/openai/v1/moderations", new ModerationsResponder());
 Map("/zai/api/paas/v4/chat/completions", new ZaiChatResponder());
 Map("/anthropic/v1/messages", new MessagesResponder());
 var perplexity = new PerplexityResponder();

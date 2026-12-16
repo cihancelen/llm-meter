@@ -21,6 +21,9 @@ public enum PricingStatus
 public sealed record PriceQuote(PricingStatus Status, decimal? CostUsd, PriceSnapshot? Snapshot, string? UnpricedReason)
 {
     public static PriceQuote Unpriced(string reason) => new(PricingStatus.Unpriced, null, null, reason);
+
+    /// <summary>For endpoints the provider documents as free of charge.</summary>
+    public static PriceQuote Free { get; } = new(PricingStatus.Priced, 0m, null, null);
 }
 
 /// <summary>Stored with every request so a later price change never rewrites history.</summary>

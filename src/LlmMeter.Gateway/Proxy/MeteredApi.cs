@@ -19,6 +19,16 @@ public sealed record MeteredApi(Provider Provider, string Path, string Name, Fun
             MaxInputTokens = 300_000, // OpenAI refuses larger requests, so no estimate needs to be higher.
         };
 
+    /// <summary>OpenAI's moderation endpoint is free, so its requests are recorded at a cost of zero.</summary>
+    /// <see href="https://developers.openai.com/api/docs/guides/moderation"/>
+    public static readonly MeteredApi Moderations =
+        new(Provider.OpenAI, "/v1/moderations", "moderations", () => new ModerationsUsageReader())
+        {
+            GeneratesText = false,
+            IsFree = true,
+            DefaultModel = "omni-moderation-latest",
+        };
+
     /// <summary>Z.ai follows the Chat Completions format, but always ends a stream with the usage and has no option to ask for it.</summary>
     public static readonly MeteredApi ZaiChatCompletions =
         new(Provider.Zai, "/chat/completions", "chat.completions", () => new OpenAIChatUsageReader());
@@ -41,6 +51,12 @@ public sealed record MeteredApi(Provider Provider, string Path, string Name, Fun
     public bool GeneratesText { get; init; } = true;
 
     public long MaxInputTokens { get; init; } = long.MaxValue;
+
+    /// <summary>The provider documents the endpoint as free. Requests are recorded, but never priced or reserved.</summary>
+    public bool IsFree { get; init; }
+
+    /// <summary>The model the provider uses when a request names none.</summary>
+    public string? DefaultModel { get; init; }
 
     /// <summary>
     /// Text bytes per token, for estimates only. Anthropic documents about 2.5 characters per token for
