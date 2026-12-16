@@ -1,0 +1,126 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/instrument-sans';
+@import '@fontsource-variable/martian-mono';
+
+/* Enamel and dark glass, like the meter on a basement wall. Red is kept for decimals and trouble. */
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#e9eeeb, #0e1312);
+  --surface: light-dark(#fbfcfb, #161c1a);
+  --sunken: light-dark(#f0f4f1, #111615);
+  --ink: light-dark(#17211d, #e6ece8);
+  --muted: light-dark(#54645c, #96a59d);
+  --line: light-dark(#d3dcd7, #29322f);
+  --series: light-dark(#008571, #1fa38d);
+  --series-soft: light-dark(#cfe6e0, #1c3a34);
+  --good: light-dark(#1d7a3d, #5cc27f);
+  --warn: light-dark(#8a5a00, #e0ab45);
+  --bad: light-dark(#b32d23, #f0857b);
+  --bad-soft: light-dark(#f6dedb, #3d211e);
+  --bad-fill: light-dark(#c9372c, #d4574b);
+  --warn-fill: light-dark(#d29418, #c98f1e);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-series: var(--series);
+  --color-series-soft: var(--series-soft);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-bad-fill: var(--bad-fill);
+  --color-warn-fill: var(--warn-fill);
+  --font-sans: 'Instrument Sans Variable', system-ui, sans-serif;
+  --font-mono: 'Martian Mono Variable', ui-monospace, monospace;
+}
+
+@layer base {
+  body {
+    @apply bg-page text-ink font-sans text-[15px] antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--series);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  select,
+  summary {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    opacity: 0.5;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply bg-surface border-line rounded-lg border;
+  }
+
+  .button {
+    @apply border-line bg-surface hover:bg-sunken inline-flex min-h-9 items-center justify-center rounded-md border px-3 text-sm font-medium;
+  }
+
+  .button-primary {
+    @apply bg-ink text-surface hover:bg-ink/85 border-transparent;
+  }
+
+  .button-danger {
+    @apply text-bad;
+  }
+
+  .input {
+    @apply border-line bg-surface min-h-9 w-full rounded-md border px-2.5 text-sm;
+  }
+
+  .figure {
+    @apply font-mono text-[0.82em] tracking-tight tabular-nums;
+  }
+}
+
+/* One wheel of the counter: a strip of ten digits moved so that the right one shows. */
+.drum {
+  height: 1.45em;
+  overflow: hidden;
+  background: linear-gradient(#000a, transparent 28%, transparent 72%, #000a) , var(--drum);
+  box-shadow: inset 0 0 0 1px #0006;
+}
+
+.drum > span {
+  display: block;
+  transition: transform 700ms cubic-bezier(0.3, 0, 0.15, 1);
+}
+
+.drum > span > i {
+  display: block;
+  height: 1.45em;
+  line-height: 1.45em;
+  font-style: normal;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
