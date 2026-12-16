@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
-import { type Outcome, type RequestRow, api } from '../api'
+import { type Outcome, type RequestRow, api, download } from '../api'
 import { FilterBar } from '../components/FilterBar'
 import { Empty, ErrorNote, Tag } from '../components/ui'
 import { count, dateTime, duration, providerName, usd } from '../format'
@@ -23,6 +23,19 @@ export function Requests({ filters, setFilters, apps }: PageProps) {
   const [older, setOlder] = useState<{ rows: RequestRow[]; complete: boolean }>({ rows: [], complete: false })
   const [loadError, setLoadError] = useState<string>()
   const [open, setOpen] = useState<string>()
+  const [exporting, setExporting] = useState(false)
+
+  const exportCsv = async () => {
+    setExporting(true)
+    try {
+      await download(`/reports/requests.csv?${query}`, `llm-meter-requests-${new Date().toISOString().slice(0, 10)}.csv`)
+      setLoadError(undefined)
+    } catch {
+      setLoadError('The export failed.')
+    } finally {
+      setExporting(false)
+    }
+  }
 
   useEffect(() => setOlder({ rows: [], complete: false }), [data])
 
@@ -44,9 +57,14 @@ export function Requests({ filters, setFilters, apps }: PageProps) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="sr-only">Requests</h1>
         <FilterBar filters={filters} apps={apps} onChange={setFilters} />
-        <button type="button" className="button" onClick={reload}>
-          Refresh
-        </button>
+        <div className="flex gap-2">
+          <button type="button" className="button" onClick={exportCsv} disabled={exporting} title="All requests that match the filters, as CSV">
+            {exporting ? 'Exporting…' : 'Export CSV'}
+          </button>
+          <button type="button" className="button" onClick={reload}>
+            Refresh
+          </button>
+        </div>
       </div>
       <ErrorNote message={error ?? loadError} />
       <div className="panel overflow-x-auto">

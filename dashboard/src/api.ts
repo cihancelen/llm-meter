@@ -156,6 +156,18 @@ export class ApiError extends Error {
   }
 }
 
+/** Downloads a file from the API, which needs the admin key in a header and so cannot be a plain link. */
+export async function download(path: string, fileName: string): Promise<void> {
+  const response = await fetch(`/api${path}`, { headers: { Authorization: `Bearer ${adminKey.get() ?? ''}` } })
+  if (!response.ok) {
+    throw new ApiError(response.status, `The gateway answered with status ${response.status}.`)
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const link = Object.assign(document.createElement('a'), { href: url, download: fileName })
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 export async function api<T>(path: string, init?: { method?: string; body?: unknown; signal?: AbortSignal }): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method: init?.method ?? 'GET',

@@ -54,6 +54,8 @@ public static class ReportEndpoints
         reports.MapGet("/timeseries", TimeSeriesAsync);
         reports.MapGet("/breakdown", BreakdownAsync);
         reports.MapGet("/requests", RequestsAsync);
+        reports.MapGet("/requests.csv", ([AsParameters] ReportFilter filter, HttpContext context, MeterDbContext db, TimeProvider clock) =>
+            CsvExport.WriteAsync(context, filter, db, clock));
         admin.MapGet("/meta", Meta);
     }
 
