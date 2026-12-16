@@ -27,7 +27,7 @@ if (meta.GetProperty("providers").EnumerateArray().Any(p => p.GetProperty("isOff
 var profile = new DemoProfile(seed: 7);
 var key = await PrepareAppAsync();
 await SendLiveTrafficAsync(key);
-Console.WriteLine($"Open {gateway} and sign in with the admin key.");
+Console.WriteLine("Sign in to the dashboard with the admin key to see the result.");
 return 0;
 
 async Task<string> PrepareAppAsync()

@@ -1,14 +1,22 @@
 # LLM Meter
 
-A self-hosted gateway that sits between your products and the OpenAI and Anthropic APIs. It forwards each call, works out what it cost, and shows the spend per user, feature and model. Budgets stop a user, a feature or a whole app once a limit is reached.
+A self-hosted gateway that sits between your products and the APIs of OpenAI, Anthropic, Z.ai and Google (Gemini on Vertex AI). It forwards each call, works out what it cost, and shows the spend per user, feature, model and provider. Budgets stop a user, a feature or a whole app once a limit is reached.
 
 ![Overview with demo data](docs/overview.png)
 
-*Demo data from the traffic generator. One invented user causes most of the spend, and a budget of $1 per day stops them.*
+*Demo data from the traffic generator. One invented user causes most of the spend, and a budget of $1 per day stops them. The banner appears because two requests used a model without a price.*
 
 ## Quick start
 
-You need the .NET 10 SDK, Node 22 with pnpm 10, and Docker. The steps below use a mock provider, so they cost nothing.
+You need the .NET 10 SDK, Node 22 with pnpm 10, and Docker. Everything below uses a mock provider, so it costs nothing.
+
+```bash
+scripts/dev.sh --demo
+```
+
+This starts Postgres, the mock provider, the gateway and the dashboard, and sends demo traffic. Open <http://localhost:5141> and sign in with `local-dev-admin-key`. The gateway accepts this key only in the Development environment. Ctrl+C stops everything except Postgres.
+
+To start the parts one by one instead:
 
 ```bash
 docker compose up -d --wait                         # Postgres on 5142
@@ -16,22 +24,46 @@ pnpm --dir dashboard install
 pnpm --dir dashboard build                          # the gateway serves the result
 
 dotnet run --project src/LlmMeter.MockUpstream      # terminal 1, port 5143
-dotnet run --project src/LlmMeter.Gateway           # terminal 2, port 5140
+dotnet run --project src/LlmMeter.Gateway           # terminal 2, http://localhost:5140
 dotnet run --project src/LlmMeter.DemoTraffic       # terminal 3, sends demo traffic and exits
 ```
 
-Open <http://localhost:5140> and sign in with `local-dev-admin-key`. The gateway accepts this key only in the Development environment.
+If a port is taken, copy `.env.example` to `.env` and change it there. Docker Compose and `scripts/dev.sh` read that file, but `dotnet run` does not.
 
-To work on the dashboard, run `pnpm --dir dashboard dev` and open <http://localhost:5141>.
+### Tests
 
-Run the tests with `dotnet test` (needs Docker) and `pnpm --dir dashboard test`.
+```bash
+dotnet test                                         # unit and integration tests, needs Docker
+pnpm --dir dashboard test
+
+# The official SDKs and a browser against the gateway and the mock provider.
+# Needs Postgres, the built dashboard, and free ports 5140 and 5143.
+docker compose up -d --wait
+pnpm --dir dashboard install && pnpm --dir dashboard build
+pnpm --dir tests/e2e install
+pnpm --dir tests/e2e exec playwright install chromium
+pnpm --dir tests/e2e test
+```
 
 ## Use it with real providers
 
-Publish the gateway and configure it through the environment:
+The Compose profile `full` runs the gateway in a container next to Postgres. Set at least `METER_ADMIN_KEY` and one provider in `.env`:
 
 ```bash
-pnpm --dir dashboard build
+cp .env.example .env
+docker compose --profile full up -d --build         # http://localhost:5140
+```
+
+To try the same setup without real providers, use the mock. The admin key is then `mock-stack-admin-key`, unless you set one.
+
+```bash
+docker compose -f compose.yaml -f compose.mock.yaml --profile full up -d --build
+```
+
+Without Docker, publish the gateway and configure it through the environment:
+
+```bash
+pnpm --dir dashboard install && pnpm --dir dashboard build
 dotnet publish src/LlmMeter.Gateway -c Release -o out
 
 export ConnectionStrings__Postgres='Host=...;Database=...;Username=...;Password=...'
@@ -39,8 +71,11 @@ export Admin__Key='at least 16 characters'
 export Proxy__Providers__OpenAI__ApiKey='...'
 export Proxy__Providers__Anthropic__ApiKey='...'
 export Proxy__Providers__Zai__ApiKey='...'
+export Proxy__Google__Project='my-project'
 cd out && dotnet LlmMeter.Gateway.dll
 ```
+
+Outside Development, the gateway refuses to start without an admin key or with the public development key. `/healthz` tells you that the process is alive, and `/readyz` that it also reaches Postgres.
 
 Put it behind HTTPS, because gateway keys and the admin key travel in headers. The gateway applies database migrations when it starts.
 
@@ -49,6 +84,11 @@ Add an app in the dashboard to get a gateway key. In the product, change the bas
 ```ts
 const openai = new OpenAI({ baseURL: 'https://meter.example.com/openai/v1', apiKey: process.env.METER_KEY })
 const zai = new OpenAI({ baseURL: 'https://meter.example.com/zai/api/paas/v4', apiKey: process.env.METER_KEY })
+const google = new GoogleGenAI({
+  vertexai: true,
+  apiKey: process.env.METER_KEY,
+  httpOptions: { baseUrl: 'https://meter.example.com/google' },
+})
 const anthropic = new Anthropic({ baseURL: 'https://meter.example.com/anthropic', apiKey: process.env.METER_KEY })
 
 await anthropic.messages.create(
@@ -59,16 +99,35 @@ await anthropic.messages.create(
 
 The two headers are optional, and calls without them show up as "not attributed". Use an internal id for the user, not an email address, because the value is stored.
 
-| Forwarded and metered | Forwarded, free | Refused |
+| Provider | Forwarded and metered | Forwarded, free |
 |---|---|---|
-| OpenAI Chat Completions, Responses and Embeddings, Anthropic Messages, Z.ai Chat Completions | Model lists, Anthropic token counting | Everything else, for example images, audio, batches and background responses |
+| OpenAI | Chat Completions, Responses, Embeddings | Model list |
+| Anthropic | Messages | Model list, token counting |
+| Z.ai | Chat Completions | |
+| Google | `generateContent`, `streamGenerateContent` for Gemini on Vertex AI | `countTokens` |
 
-Other endpoints are refused because they would cost money without being counted.
+Everything else is refused, for example images, batches and background responses, because it would cost money without being counted.
 
 > **Changed default:** outside Development, the gateway now refuses models that are not in [`pricing.json`](src/LlmMeter.Gateway/Pricing/pricing.json). It used to forward them without a cost. Add the model to the file, or set `Proxy__RejectUnpricedModels=false` to get the old behaviour back.
 
+### Gemini on Vertex AI
+
+Vertex AI does not use a fixed API key. The gateway gets short-lived tokens through [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials) and renews them itself. On Google Cloud, that is the service account of the machine. Elsewhere, point `GOOGLE_APPLICATION_CREDENTIALS` (in Compose, `METER_GOOGLE_CREDENTIALS_FILE`) to a credentials file. Give the account only the role `roles/aiplatform.user`.
+
+Your products never see these credentials, and they cannot choose the project or location. Those come only from the gateway's configuration. A request that names another project, in the URL or in a field such as `cachedContent`, is refused.
+
+Some details of Google's JavaScript SDK matter here:
+
+- `vertexai: true` is required. Without it, the SDK calls the Gemini Developer API, which has other paths and prices, and the gateway answers 404.
+- Pass the gateway key as `apiKey` and leave out `project` and `location`. Without an `apiKey`, the SDK looks for Google credentials on the client.
+- Both `generateContent` and chats work. Features with their own endpoints, such as embeddings, files and live sessions, do not.
+
+### Settings
+
 | Setting | Default | Meaning |
 |---|---|---|
+| `Proxy__Google__Project` | none | Google Cloud project for Gemini, which is off without one |
+| `Proxy__Google__Location` | global | `global`, `us`, `eu` or a region |
 | `Proxy__RequestsPerMinutePerApp` | 600 | Rate limit for each app |
 | `Proxy__RejectUnpricedModels` | true, but false in Development | Refuse models that have no known price |
 | `Proxy__MaxReservedOutputTokens` | 2000 | Most output tokens a running request reserves in a budget |
@@ -89,9 +148,9 @@ Other endpoints are refused because they would cost money without being counted.
                      └──► reports API ──► dashboard (admin key)
 ```
 
-**Cost.** Token counts come from the provider's own response. Prices live in [`pricing.json`](src/LlmMeter.Gateway/Pricing/pricing.json) with their source and the date they were checked. Each record keeps the prices it was calculated with, so a later price change does not alter history.
+**Cost.** Token counts come from the provider's own response. Prices live in [`pricing.json`](src/LlmMeter.Gateway/Pricing/pricing.json) with their source and the date they were checked. Announced price changes are in the file too and apply from their date. Each record keeps the prices it was calculated with, so a later price change does not alter history.
 
-**Missing numbers are never shown as zero.** If a response breaks off, its usage is estimated and marked as such. If a model has no known price, the request is listed without a cost and counted next to the total.
+**Missing numbers are never shown as zero.** If a response breaks off, its usage is estimated and marked as such. If a cost is unknown, because the model has no price or no usage came back, a banner on every page says how many requests are missing from the total.
 
 **Budgets.** Before a call, the gateway reserves its estimated cost, then replaces the reservation with the real cost. A request is admitted while spent plus reserved is below the limit.
 
@@ -99,7 +158,7 @@ Other endpoints are refused because they would cost money without being counted.
 
 ### Why not YARP?
 
-[YARP](https://github.com/dotnet/yarp) is the usual choice for a reverse proxy in .NET. It brings routing, load balancing and health checks, and it handles the details of HTTP forwarding. This gateway has two fixed targets and uses none of the first three. It must also read the request body to find the model, and look at each response chunk while copying it. That copy loop is the product, so it is written out with `HttpClient` in [`MeteredProxy.cs`](src/LlmMeter.Gateway/Proxy/MeteredProxy.cs). YARP would be the better choice with many targets or with WebSockets.
+[YARP](https://github.com/dotnet/yarp) is the usual choice for a reverse proxy in .NET. It brings routing, load balancing and health checks, and it handles the details of HTTP forwarding. This gateway has four fixed targets and uses none of the first three. It must also read the request body to find the model, and look at each response chunk while copying it. That copy loop is the product, so it is written out with `HttpClient` in [`MeteredProxy.cs`](src/LlmMeter.Gateway/Proxy/MeteredProxy.cs). YARP would be the better choice with many targets or with WebSockets.
 
 ### One change to your requests
 
@@ -114,9 +173,12 @@ OpenAI reports usage for streamed chat completions only if the request asks for 
 | Keeping a limit under concurrency with reservations and one lock | [`BudgetLedger.cs`](src/LlmMeter.Gateway/Budgets/BudgetLedger.cs) |
 | A background queue with `Channel<T>` and `BackgroundService` that is emptied on shutdown | [`UsageRecorder.cs`](src/LlmMeter.Gateway/Usage/UsageRecorder.cs) |
 | Calculating money with `decimal` from a data file | [`PriceBook.cs`](src/LlmMeter.Gateway/Pricing/PriceBook.cs) |
+| Getting and renewing cloud credentials behind an interface that tests can replace | [`GoogleTokens.cs`](src/LlmMeter.Gateway/Vertex/GoogleTokens.cs) |
 | Custom authentication handlers in ASP.NET Core | [`Security/`](src/LlmMeter.Gateway/Security) |
 | Minimal APIs with typed results, and grouping in SQL through EF Core | [`ReportEndpoints.cs`](src/LlmMeter.Gateway/Reports/ReportEndpoints.cs) |
 | Integration tests with a real Postgres and a fake provider | [`Integration/`](tests/LlmMeter.Tests/Integration) |
+| Testing a server with the clients people really use | [`tests/e2e/sdk`](tests/e2e/sdk) |
+| A small .NET image with a Node build stage and layer caching | [`Dockerfile`](Dockerfile) |
 
 A good order for reading is `Program.cs`, then `MeteredProxy.cs`, then `BudgetLedger.cs`.
 
@@ -127,14 +189,15 @@ A good order for reading is `Program.cs`, then `MeteredProxy.cs`, then `BudgetLe
 - **A crash loses queued records.** A normal shutdown writes them all if the database is reachable. A killed process does not.
 - **Models without a price escape budgets if you allow them.** They are refused by default outside Development, and listed as having no price where they are allowed.
 - **Estimates are rough.** They come from the size of the text, so hidden reasoning tokens of an interrupted response are missed.
-- **Some charges are not metered.** These are fees for OpenAI's hosted tools and surcharges for OpenAI's regional processing. Negotiated discounts and Anthropic's priority tier are counted at list price.
+- **Some charges are not metered.** These are fees for OpenAI's hosted tools, surcharges for OpenAI's regional processing, and the storage of Gemini context caches. For Gemini, writes to a cache have their own price on some models from 12 January 2027, but the response does not report them. Negotiated discounts and Anthropic's priority tier are counted at list price.
+- **Some requests have no known cost even with a known model.** Examples are audio on models that price it separately, web search on Z.ai, and grounding on Gemini 2.5. The dashboard points them out.
+- **Grounded Gemini requests look too expensive at first.** Google gives 5,000 free searches per month, which the gateway does not subtract.
 - **Prices are maintained by hand.** Compare the totals with your provider's invoice from time to time.
 - **It has only been tested against the mock provider.** The mock follows the official API documentation, but no real provider was called.
 - **There is one admin key.** It is kept in the browser's session storage until the tab is closed. Requests refused by the rate limit are not recorded.
 
 ## Roadmap
 
-- Gemini
 - Several gateway instances, with budgets in Redis
 - Falling back to another model or provider
 - Semantic cache
