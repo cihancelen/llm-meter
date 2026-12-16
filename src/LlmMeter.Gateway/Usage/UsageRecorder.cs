@@ -21,7 +21,8 @@ public sealed class UsageRecorder(IDbContextFactory<MeterDbContext> dbFactory, I
     private const int BacklogWarning = 10_000;
 
     // Unbounded on purpose: a bounded queue would have to either block responses or drop records.
-    private readonly Channel<UsageRecord> _queue = Channel.CreateUnbounded<UsageRecord>(new() { SingleReader = true });
+    // SingleReader is left off because that variant cannot report its Count, which the backlog warning needs.
+    private readonly Channel<UsageRecord> _queue = Channel.CreateUnbounded<UsageRecord>();
     private readonly CancellationTokenSource _shutdownDeadline = new();
 
     public void Record(UsageRecord record)
