@@ -36,6 +36,7 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   const { title, Page } = PAGES[page]
   const imitated = meta.data?.providers.filter((provider) => provider.hasKey && !provider.isOfficial) ?? []
   const withoutKey = meta.data?.providers.filter((provider) => !provider.hasKey) ?? []
+  const oldPrices = meta.data?.providers.filter((provider) => provider.hasKey && provider.pricesAreOld) ?? []
 
   useEffect(() => {
     document.title = `${title} · LLM Meter`
@@ -78,6 +79,13 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
           {apps.data?.some((app) => app.isDemo && (!filters.appId || app.id === filters.appId)) && (
             <p>
               <b className="font-semibold">Includes demo data.</b> Apps marked “demo” contain invented users and requests.
+            </p>
+          )}
+          {oldPrices.length > 0 && (
+            <p>
+              <b className="font-semibold">Prices may be out of date.</b>{' '}
+              {oldPrices.map(({ provider, pricesCheckedOn }) => `${providerName(provider)} was last checked on ${pricesCheckedOn}`).join(', ')}. Compare
+              them with the provider's page, or update LLM Meter.
             </p>
           )}
           {meta.data?.unpricedModelsAllowed && (

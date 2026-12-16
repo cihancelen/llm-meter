@@ -133,6 +133,8 @@ export interface Meta {
     priceSourceUrl: string
     pricesCheckedOn: string
     pricedModels: number
+    /** Checked longer ago than the gateway's Pricing:MaxAgeDays. */
+    pricesAreOld: boolean
   }[]
 }
 
