@@ -1,0 +1,167 @@
+// Mirrors the gateway's response types. Enums travel as strings.
+
+export type Provider = 'OpenAI' | 'Anthropic'
+export type Range = 'Day' | 'Week' | 'Month'
+export type Dimension = 'User' | 'Feature' | 'Model'
+export type BudgetScope = 'App' | 'User' | 'Feature'
+export type BudgetPeriod = 'Daily' | 'Monthly'
+export type Outcome = 'Completed' | 'UpstreamError' | 'UpstreamInterrupted' | 'ClientDisconnected' | 'BudgetBlocked'
+export type UsageStatus = 'Reported' | 'Estimated' | 'Unknown' | 'None'
+export type PricingStatus = 'Priced' | 'Unpriced' | 'NotBilled'
+
+export interface App {
+  id: string
+  name: string
+  keyPrefix: string
+  injectStreamUsage: boolean
+  isDemo: boolean
+  createdAt: string
+  revokedAt: string | null
+}
+
+export interface AppWithKey {
+  app: App
+  key: string
+}
+
+export interface Summary {
+  costUsd: number
+  estimatedUsd: number
+  requests: number
+  estimatedRequests: number
+  unknownCostRequests: number
+  unpricedRequests: number
+  failedRequests: number
+  blockedRequests: number
+  inputTokens: number
+  cachedInputTokens: number
+  outputTokens: number
+}
+
+export interface SpendPoint {
+  start: string
+  costUsd: number
+  requests: number
+  blockedRequests: number
+}
+
+export interface TimeSeries {
+  hourly: boolean
+  points: SpendPoint[]
+}
+
+export interface BreakdownRow {
+  appId: string | null
+  key: string | null
+  costUsd: number
+  requests: number
+  unknownCostRequests: number
+  blockedRequests: number
+  activeDays: number
+}
+
+export interface TokenRates {
+  input: number
+  output: number
+  cachedInput?: number
+  cacheWriteShort?: number
+  cacheWriteLong?: number
+}
+
+export interface PriceSnapshot {
+  pricingVersion: string
+  sourceUrl: string
+  webSearchUsd: number
+  calls: { model: string; tier: string; longContext: boolean; multiplier: number; ratesPerMillion: TokenRates; costUsd: number }[]
+}
+
+export interface RequestRow {
+  id: string
+  appId: string
+  user: string | null
+  feature: string | null
+  provider: Provider
+  endpoint: string
+  model: string
+  streamed: boolean
+  startedAt: string
+  durationMs: number
+  timeToFirstByteMs: number | null
+  statusCode: number
+  outcome: Outcome
+  usageStatus: UsageStatus
+  inputTokens: number | null
+  cachedInputTokens: number | null
+  cacheWriteTokens: number | null
+  outputTokens: number | null
+  reasoningTokens: number | null
+  pricingStatus: PricingStatus
+  costUsd: number | null
+  priceSnapshot: PriceSnapshot | null
+  note: string | null
+}
+
+export interface Budget {
+  id: string
+  appId: string
+  scope: BudgetScope
+  subject: string | null
+  period: BudgetPeriod
+  limitUsd: number
+  resetsAt: string
+  subjectsOverLimit: number
+  topSpenders: { subject: string; spentUsd: number; reservedUsd: number }[]
+}
+
+export interface Meta {
+  pricingVersion: string
+  providers: {
+    provider: Provider
+    hasKey: boolean
+    isOfficial: boolean
+    host: string
+    priceSourceUrl: string
+    pricesCheckedOn: string
+    pricedModels: number
+  }[]
+}
+
+const KEY = 'llm-meter-admin-key'
+
+// sessionStorage, so the key is gone once the tab is closed.
+export const adminKey = {
+  get: () => sessionStorage.getItem(KEY),
+  set: (value: string) => sessionStorage.setItem(KEY, value),
+  clear: () => sessionStorage.removeItem(KEY),
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+export async function api<T>(path: string, init?: { method?: string; body?: unknown; signal?: AbortSignal }): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    method: init?.method ?? 'GET',
+    signal: init?.signal,
+    headers: {
+      Authorization: `Bearer ${adminKey.get() ?? ''}`,
+      ...(init?.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+  })
+  if (response.ok) {
+    return response.status === 204 ? (undefined as T) : ((await response.json()) as T)
+  }
+  if (response.status === 401) {
+    throw new ApiError(401, 'This admin key was not accepted.')
+  }
+  // Validation problems list one or more messages per field.
+  const problem = (await response.json().catch(() => null)) as { title?: string; errors?: Record<string, string[]> } | null
+  const messages = Object.values(problem?.errors ?? {}).flat()
+  throw new ApiError(response.status, messages.join(' ') || problem?.title || `The gateway answered with status ${response.status}.`)
+}
