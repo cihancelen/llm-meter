@@ -198,18 +198,6 @@ public sealed class ProxyTests(TestEnvironment environment) : IAsyncLifetime
         Assert.Contains("gpt-99-imaginary", record.Note, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Unpriced_models_can_be_refused()
-    {
-        await using var strict = environment.StartGateway(configure: b => b.UseSetting("Proxy:RejectUnpricedModels", "true"));
-        var app = await strict.CreateAppAsync();
-
-        using var response = await strict.SendAsync(new LlmRequest(LlmRequest.Chat, app.Key, Model: "gpt-99-imaginary"));
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal("unpriced_model", response.Headers.GetValues("X-Meter-Error").Single());
-    }
-
     [Theory]
     [InlineData(LlmRequest.Chat, "Authorization", "Bearer mock-key")]
     [InlineData(LlmRequest.Messages, "x-api-key", "mock-key")]

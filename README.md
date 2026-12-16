@@ -63,10 +63,12 @@ The two headers are optional, and calls without them show up as "not attributed"
 
 Other endpoints are refused because they would cost money without being counted.
 
+> **Changed default:** outside Development, the gateway now refuses models that are not in [`pricing.json`](src/LlmMeter.Gateway/Pricing/pricing.json). It used to forward them without a cost. Add the model to the file, or set `Proxy__RejectUnpricedModels=false` to get the old behaviour back.
+
 | Setting | Default | Meaning |
 |---|---|---|
 | `Proxy__RequestsPerMinutePerApp` | 600 | Rate limit for each app |
-| `Proxy__RejectUnpricedModels` | false | Refuse models that have no known price |
+| `Proxy__RejectUnpricedModels` | true, but false in Development | Refuse models that have no known price |
 | `Proxy__MaxReservedOutputTokens` | 2000 | Most output tokens a running request reserves in a budget |
 | `Proxy__UpstreamIdleTimeout` | 00:10:00 | How long a provider may stay silent |
 | `Proxy__ShutdownDrain` | 00:00:20 | How long running responses may continue during shutdown |
@@ -121,7 +123,7 @@ A good order for reading is `Program.cs`, then `MeteredProxy.cs`, then `BudgetLe
 - **Budgets can be exceeded a little.** The last request admitted may cost more than is left, and an estimate can be too low. With a limit of $0.01, a single $0.40 request still goes through, and the next one is stopped.
 - **Run one instance only.** Budgets and rate limits are kept in memory. Spend is rebuilt from Postgres after a restart.
 - **A crash loses queued records.** A normal shutdown writes them all if the database is reachable. A killed process does not.
-- **Models without a price escape budgets.** They are still listed as such. Set `Proxy__RejectUnpricedModels=true` to refuse them.
+- **Models without a price escape budgets if you allow them.** They are refused by default outside Development, and listed as having no price where they are allowed.
 - **Estimates are rough.** They come from the size of the text, so hidden reasoning tokens of an interrupted response are missed.
 - **Some charges are not metered.** These are fees for OpenAI's hosted tools and surcharges for OpenAI's regional processing. Negotiated discounts and Anthropic's priority tier are counted at list price.
 - **Prices are maintained by hand.** Compare the totals with your provider's invoice from time to time.

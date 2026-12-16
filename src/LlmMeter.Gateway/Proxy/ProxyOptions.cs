@@ -23,10 +23,10 @@ public sealed class ProxyOptions
     public int MaxReservedOutputTokens { get; init; } = 2_000;
 
     /// <summary>
-    /// Refuse models without a known price. Off by default so a newly released model does not break
-    /// clients, but budgets cannot see what such a model costs.
+    /// Refuse models without a known price, because budgets cannot see what they cost. When not set, this
+    /// is on everywhere except in Development.
     /// </summary>
-    public bool RejectUnpricedModels { get; init; }
+    public bool? RejectUnpricedModels { get; set; }
 
     /// <summary>How long the provider may stay silent. Non-streaming answers can take minutes.</summary>
     public TimeSpan UpstreamIdleTimeout { get; init; } = TimeSpan.FromMinutes(10);
