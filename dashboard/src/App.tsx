@@ -2,16 +2,18 @@ import { type ComponentType, useCallback, useEffect, useState } from 'react'
 import { type App as ClientApp, type Meta, adminKey } from './api'
 import { SignIn } from './components/SignIn'
 import { ErrorNote } from './components/ui'
+import { Apps } from './pages/Apps'
 import { Budgets } from './pages/Budgets'
 import { Overview, type PageProps } from './pages/Overview'
 import { Requests } from './pages/Requests'
 import { type PageName, routeHref, useRoute } from './route'
 import { setUnauthorizedHandler, useApi } from './useApi'
 
-const PAGES: Partial<Record<PageName, { title: string; Page: ComponentType<PageProps> }>> = {
+const PAGES: Record<PageName, { title: string; Page: ComponentType<PageProps> }> = {
   overview: { title: 'Overview', Page: Overview },
   requests: { title: 'Requests', Page: Requests },
   budgets: { title: 'Budgets', Page: Budgets },
+  apps: { title: 'Apps', Page: Apps },
 }
 
 export function App() {
@@ -29,7 +31,7 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   const { page, filters, setFilters } = useRoute()
   const meta = useApi<Meta>('/meta')
   const apps = useApi<ClientApp[]>('/apps')
-  const { title, Page } = PAGES[page] ?? PAGES.overview!
+  const { title, Page } = PAGES[page]
   const imitated = meta.data?.providers.filter((provider) => !provider.isOfficial) ?? []
   const withoutKey = meta.data?.providers.filter((provider) => !provider.hasKey) ?? []
 
