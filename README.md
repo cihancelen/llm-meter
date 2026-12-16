@@ -137,3 +137,7 @@ A good order for reading is `Program.cs`, then `MeteredProxy.cs`, then `BudgetLe
 - Alerts for unusual spending
 - Prompt versions
 - Several organisations with their own accounts
+
+## License
+
+[MIT](LICENSE)
