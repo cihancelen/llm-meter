@@ -8,12 +8,16 @@ public class PriceBookTests
 {
     private static readonly PriceBook Book = PriceBook.Load(Path.Combine(AppContext.BaseDirectory, "Pricing", "pricing.json"));
 
+    private static readonly DateTimeOffset Checked = new(2026, 12, 16, 12, 0, 0, TimeSpan.Zero);
+
+    private static PriceQuote Quote(Provider provider, ProviderUsage usage, DateTimeOffset? at = null) => Book.Quote(provider, usage, at ?? Checked);
+
     private static ProviderUsage Usage(string model, TokenCounts tokens) => new([new ModelCall(model, tokens)]);
 
     [Fact]
     public void Each_token_category_is_charged_at_its_own_rate()
     {
-        var quote = Book.Quote(Provider.Anthropic, Usage("claude-opus-5-5", new TokenCounts(
+        var quote = Quote(Provider.Anthropic, Usage("claude-opus-5-5", new TokenCounts(
             Input: 10_000, CachedInput: 40_000, CacheWriteShort: 1_000, CacheWriteLong: 2_000, Output: 15_000)));
 
         // 0.04 input + 0.008 cache read + 0.005 five-minute write + 0.016 one-hour write + 0.30 output
@@ -33,7 +37,7 @@ public class PriceBookTests
     [Fact]
     public void Tiny_requests_keep_fractions_of_a_cent()
     {
-        var quote = Book.Quote(Provider.OpenAI, Usage("gpt-6-luna", new TokenCounts(Input: 1, Output: 1)));
+        var quote = Quote(Provider.OpenAI, Usage("gpt-6-luna", new TokenCounts(Input: 1, Output: 1)));
 
         Assert.Equal(0.0000006m, quote.CostUsd);
     }
@@ -41,7 +45,7 @@ public class PriceBookTests
     [Fact]
     public void An_unknown_model_has_no_cost_rather_than_a_zero_cost()
     {
-        var quote = Book.Quote(Provider.OpenAI, Usage("gpt-99-imaginary", new TokenCounts(Input: 10)));
+        var quote = Quote(Provider.OpenAI, Usage("gpt-99-imaginary", new TokenCounts(Input: 10)));
 
         Assert.Equal(PricingStatus.Unpriced, quote.Status);
         Assert.Null(quote.CostUsd);
@@ -51,9 +55,11 @@ public class PriceBookTests
     [Theory]
     [InlineData(Provider.OpenAI, "gpt-4.1-2025-04-14", "gpt-4.1")]
     [InlineData(Provider.Anthropic, "claude-haiku-4-5-20251001", "claude-haiku-4-5")]
+    [InlineData(Provider.Google, "gemini-2.5-flash-001", "gemini-2.5-flash")]
+    [InlineData(Provider.OpenAI, "text-embedding-ada-002", "text-embedding-ada-002")]
     public void Dated_snapshots_use_the_price_of_their_model(Provider provider, string snapshot, string expected)
     {
-        var quote = Book.Quote(provider, Usage(snapshot, new TokenCounts(Input: 10)));
+        var quote = Quote(provider, Usage(snapshot, new TokenCounts(Input: 10)));
 
         Assert.Equal(expected, Assert.Single(quote.Snapshot!.Calls).Model);
     }
@@ -62,14 +68,14 @@ public class PriceBookTests
     [InlineData("ft:gpt-4.1-2025-04-14:acme::abc")]
     [InlineData("gpt-4.1-turbo")]
     public void Lookalike_model_names_are_not_guessed(string model) =>
-        Assert.Equal(PricingStatus.Unpriced, Book.Quote(Provider.OpenAI, Usage(model, new TokenCounts(Input: 10))).Status);
+        Assert.Equal(PricingStatus.Unpriced, Quote(Provider.OpenAI, Usage(model, new TokenCounts(Input: 10))).Status);
 
     [Theory]
     [InlineData(100_000, 0.01)]
     [InlineData(100_001, 0.0500005)]
     public void Long_prompts_pay_the_long_context_rate_for_the_whole_request(long cachedAndFresh, decimal expected)
     {
-        var quote = Book.Quote(Provider.Anthropic, Usage("claude-haiku-5-5", new TokenCounts(Input: cachedAndFresh)));
+        var quote = Quote(Provider.Anthropic, Usage("claude-haiku-5-5", new TokenCounts(Input: cachedAndFresh)));
 
         Assert.Equal(expected, quote.CostUsd);
     }
@@ -77,7 +83,7 @@ public class PriceBookTests
     [Fact]
     public void Cached_tokens_count_towards_the_long_context_threshold()
     {
-        var quote = Book.Quote(Provider.Anthropic, Usage("claude-haiku-5-5", new TokenCounts(Input: 1, CachedInput: 100_000)));
+        var quote = Quote(Provider.Anthropic, Usage("claude-haiku-5-5", new TokenCounts(Input: 1, CachedInput: 100_000)));
 
         Assert.True(Assert.Single(quote.Snapshot!.Calls).LongContext);
     }
@@ -87,7 +93,7 @@ public class PriceBookTests
     {
         var usage = Usage("claude-sonnet-5-5", new TokenCounts(Input: 10)) with { Tier = "fast" };
 
-        Assert.Equal(PricingStatus.Unpriced, Book.Quote(Provider.Anthropic, usage).Status);
+        Assert.Equal(PricingStatus.Unpriced, Quote(Provider.Anthropic, usage).Status);
     }
 
     [Fact]
@@ -98,7 +104,7 @@ public class PriceBookTests
             new ModelCall("claude-opus-5-5", new TokenCounts(Input: 1_000_000)),
         ]);
 
-        Assert.Equal(2m + 4m, Book.Quote(Provider.Anthropic, usage).CostUsd);
+        Assert.Equal(2m + 4m, Quote(Provider.Anthropic, usage).CostUsd);
     }
 
     [Fact]
@@ -106,7 +112,7 @@ public class PriceBookTests
     {
         var usage = Usage("claude-opus-5-5", new TokenCounts(Input: 1_000_000)) with { UsInference = true, WebSearches = 3 };
 
-        Assert.Equal(4.4m + 0.03m, Book.Quote(Provider.Anthropic, usage).CostUsd);
+        Assert.Equal(4.4m + 0.03m, Quote(Provider.Anthropic, usage).CostUsd);
     }
 
     [Fact]
@@ -118,5 +124,52 @@ public class PriceBookTests
             Assert.NotEqual(default, p.CheckedOn);
             Assert.All(p.Models, m => Assert.Contains("standard", m.Tiers.Keys));
         });
+    }
+
+    [Theory]
+    [InlineData("2026-12-31T23:59:59Z", 0.75)]
+    [InlineData("2027-01-01T00:00:00Z", 1.5)]
+    [InlineData("2027-06-01T00:00:00Z", 1.5)]
+    public void Introductory_prices_end_on_the_announced_day(string at, decimal expected)
+    {
+        var usage = Usage("gemini-3.8-flash", new TokenCounts(Input: 1_000_000));
+
+        Assert.Equal(expected, Quote(Provider.Google, usage, DateTimeOffset.Parse(at, null)).CostUsd);
+    }
+
+    [Theory]
+    [InlineData("gemini-4-argon", 4.4)] // "Non-global" costs 10% more since Gemini 3.
+    [InlineData("gemini-2.5-pro", 2.5)] // One price for every location, long context here.
+    public void Regional_endpoints_cost_extra_where_google_says_so(string model, decimal expected)
+    {
+        var usage = Usage(model, new TokenCounts(Input: 1_000_000)) with { NonGlobal = true };
+
+        Assert.Equal(expected, Quote(Provider.Google, usage).CostUsd);
+    }
+
+    [Theory]
+    [InlineData(200_000, 0.25)]
+    [InlineData(200_001, 0.5000025)]
+    public void Gemini_charges_the_whole_request_at_the_long_context_rate(long input, decimal expected) =>
+        Assert.Equal(expected, Quote(Provider.Google, Usage("gemini-2.5-pro", new TokenCounts(Input: input))).CostUsd);
+
+    [Theory]
+    [InlineData("gemini-4-argon", PricingStatus.Priced)]
+    [InlineData("gemini-2.5-flash", PricingStatus.Unpriced)]
+    public void Audio_input_is_priced_only_where_it_costs_the_same_as_text(string model, PricingStatus expected) =>
+        Assert.Equal(expected, Quote(Provider.Google, Usage(model, new TokenCounts(Input: 10)) with { HasAudioInput = true }).Status);
+
+    [Theory]
+    [InlineData("gemini-4-argon", 0.028)]
+    [InlineData("gemini-2.5-pro", null)]
+    public void Searches_are_charged_per_query_or_have_no_price(string model, double? expected) =>
+        Assert.Equal((decimal?)expected, Quote(Provider.Google, Usage(model, default) with { WebSearches = 2 }).CostUsd);
+
+    [Fact]
+    public void An_unpriced_extra_makes_the_whole_cost_unknown()
+    {
+        var quote = Quote(Provider.Zai, Usage("glm-5.4", new TokenCounts(Input: 10)) with { UnpricedExtra = "A fee." });
+
+        Assert.Equal((PricingStatus.Unpriced, null, "A fee."), (quote.Status, quote.CostUsd, quote.UnpricedReason));
     }
 }

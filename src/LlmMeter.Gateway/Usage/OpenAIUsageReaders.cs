@@ -116,7 +116,8 @@ internal static class OpenAIUsage
                 "priority" => "fast", // Fast mode's former name, still used in responses.
                 _ => serviceTier,
             },
-            HasAudioTokens = (inputDetails?.Number("audio_tokens") ?? 0) + (outputDetails?.Number("audio_tokens") ?? 0) > 0,
+            HasAudioInput = inputDetails?.Number("audio_tokens") > 0,
+            HasMediaOutput = outputDetails?.Number("audio_tokens") > 0,
         };
     }
 }

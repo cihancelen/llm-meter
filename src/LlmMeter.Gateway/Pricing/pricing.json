@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-16.3",
+  "version": "2026-12-16.4",
   "currency": "USD",
   "unit": "per 1,000,000 tokens",
   "providers": [
@@ -644,6 +644,280 @@
           "tiers": {
             "standard": {
               "rates": { "input": 0.6, "cachedInput": 0.11, "output": 2.2 }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "provider": "google",
+      "sourceUrl": "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+      "checkedOn": "2026-12-16",
+      "models": [
+        {
+          "id": "gemini-4-argon",
+          "nonGlobalMultiplier": 1.1,
+          "webSearchPerThousand": 14,
+          "audioInputAtTextRate": true,
+          "tiers": {
+            "standard": {
+              "rates": { "input": 4, "cachedInput": 0.2, "output": 20 }
+            },
+            "priority": {
+              "rates": { "input": 7.2, "cachedInput": 0.36, "output": 36 }
+            }
+          }
+        },
+        {
+          "id": "gemini-4-carbon",
+          "nonGlobalMultiplier": 1.1,
+          "webSearchPerThousand": 14,
+          "audioInputAtTextRate": true,
+          "tiers": {
+            "standard": {
+              "rates": { "input": 4, "cachedInput": 0.2, "output": 20 }
+            },
+            "priority": {
+              "rates": { "input": 7.2, "cachedInput": 0.36, "output": 36 }
+            }
+          }
+        },
+        {
+          "id": "gemini-4-hydrogen",
+          "nonGlobalMultiplier": 1.1,
+          "webSearchPerThousand": 14,
+          "audioInputAtTextRate": true,
+          "tiers": {
+            "standard": {
+              "rates": { "input": 1.5, "cachedInput": 0.075, "output": 7.5 }
+            },
+            "priority": {
+              "rates": { "input": 2.7, "cachedInput": 0.135, "output": 13.5 }
+            }
+          }
+        },
+        {
+          "id": "gemini-4-neon",
+          "nonGlobalMultiplier": 1.1,
+          "webSearchPerThousand": 14,
+          "audioInputAtTextRate": true,
+          "tiers": {
+            "standard": {
+              "rates": { "input": 3, "cachedInput": 0.15, "output": 15 }
+            },
+            "priority": {
+              "rates": { "input": 5.4, "cachedInput": 0.27, "output": 27 }
+            }
+          }
+        },
+        {
+          "id": "gemini-3.8-flash",
+          "nonGlobalMultiplier": 1.1,
+          "webSearchPerThousand": 14,
+          "audioInputAtTextRate": true,
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.75, "cachedInput": 0.075, "output": 3.75 }
+            },
+            "priority": {
+              "rates": { "input": 1.35, "cachedInput": 0.135, "output": 6.75 }
+            },
+            "flex": {
+              "rates": { "input": 0.375, "cachedInput": 0.0375, "output": 1.875 }
+            }
+          },
+          "scheduled": [
+            {
+              "from": "2027-01-01",
+              "tiers": {
+                "standard": {
+                  "rates": { "input": 1.5, "cachedInput": 0.15, "output": 7.5 }
+                },
+                "priority": {
+                  "rates": { "input": 2.7, "cachedInput": 0.27, "output": 13.5 }
+                },
+                "flex": {
+                  "rates": { "input": 0.75, "cachedInput": 0.075, "output": 3.75 }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "gemini-3.7-flash",
+          "nonGlobalMultiplier": 1.1,
+          "webSearchPerThousand": 14,
+          "audioInputAtTextRate": true,
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.75, "cachedInput": 0.075, "output": 3.75 }
+            },
+            "priority": {
+              "rates": { "input": 1.35, "cachedInput": 0.135, "output": 6.75 }
+            },
+            "flex": {
+              "rates": { "input": 0.375, "cachedInput": 0.0375, "output": 1.875 }
+            }
+          },
+          "scheduled": [
+            {
+              "from": "2027-01-01",
+              "tiers": {
+                "standard": {
+                  "rates": { "input": 1.5, "cachedInput": 0.15, "output": 7.5 }
+                },
+                "priority": {
+                  "rates": { "input": 2.7, "cachedInput": 0.27, "output": 13.5 }
+                },
+                "flex": {
+                  "rates": { "input": 0.75, "cachedInput": 0.075, "output": 3.75 }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "gemini-3.6-flash",
+          "nonGlobalMultiplier": 1.1,
+          "webSearchPerThousand": 14,
+          "audioInputAtTextRate": true,
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.75, "cachedInput": 0.075, "output": 3.75 }
+            },
+            "priority": {
+              "rates": { "input": 1.35, "cachedInput": 0.135, "output": 6.75 }
+            },
+            "flex": {
+              "rates": { "input": 0.375, "cachedInput": 0.0375, "output": 1.875 }
+            }
+          },
+          "scheduled": [
+            {
+              "from": "2027-01-01",
+              "tiers": {
+                "standard": {
+                  "rates": { "input": 1.5, "cachedInput": 0.15, "output": 7.5 }
+                },
+                "priority": {
+                  "rates": { "input": 2.7, "cachedInput": 0.27, "output": 13.5 }
+                },
+                "flex": {
+                  "rates": { "input": 0.75, "cachedInput": 0.075, "output": 3.75 }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "gemini-3.5-flash",
+          "nonGlobalMultiplier": 1.1,
+          "webSearchPerThousand": 14,
+          "audioInputAtTextRate": true,
+          "tiers": {
+            "standard": {
+              "rates": { "input": 1.5, "cachedInput": 0.15, "output": 9 }
+            },
+            "priority": {
+              "rates": { "input": 2.7, "cachedInput": 0.27, "output": 16.2 }
+            },
+            "flex": {
+              "rates": { "input": 0.75, "cachedInput": 0.075, "output": 4.5 }
+            }
+          }
+        },
+        {
+          "id": "gemini-3.5-flash-lite",
+          "nonGlobalMultiplier": 1.1,
+          "webSearchPerThousand": 14,
+          "audioInputAtTextRate": true,
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.3, "cachedInput": 0.03, "output": 2.5 }
+            },
+            "priority": {
+              "rates": { "input": 0.54, "cachedInput": 0.054, "output": 4.5 }
+            },
+            "flex": {
+              "rates": { "input": 0.15, "cachedInput": 0.015, "output": 1.25 }
+            }
+          }
+        },
+        {
+          "id": "gemini-3.1-flash-lite",
+          "nonGlobalMultiplier": 1.1,
+          "webSearchPerThousand": 14,
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.25, "cachedInput": 0.025, "output": 1.5 }
+            },
+            "priority": {
+              "rates": { "input": 0.45, "cachedInput": 0.045, "output": 2.7 }
+            },
+            "flex": {
+              "rates": { "input": 0.125, "cachedInput": 0.0125, "output": 0.75 }
+            }
+          }
+        },
+        {
+          "id": "gemini-3.1-pro-preview",
+          "webSearchPerThousand": 14,
+          "audioInputAtTextRate": true,
+          "tiers": {
+            "standard": {
+              "rates": { "input": 2, "cachedInput": 0.2, "output": 12 },
+              "longContext": { "aboveInputTokens": 200000, "rates": { "input": 4, "cachedInput": 0.4, "output": 18 } }
+            },
+            "priority": {
+              "rates": { "input": 3.6, "cachedInput": 0.36, "output": 21.6 },
+              "longContext": { "aboveInputTokens": 200000, "rates": { "input": 7.2, "cachedInput": 0.72, "output": 32.4 } }
+            },
+            "flex": {
+              "rates": { "input": 1, "output": 6 },
+              "longContext": { "aboveInputTokens": 200000, "rates": { "input": 2, "output": 9 } }
+            }
+          }
+        },
+        {
+          "id": "gemini-2.5-pro",
+          "audioInputAtTextRate": true,
+          "tiers": {
+            "standard": {
+              "rates": { "input": 1.25, "cachedInput": 0.125, "output": 10 },
+              "longContext": { "aboveInputTokens": 200000, "rates": { "input": 2.5, "cachedInput": 0.25, "output": 15 } }
+            },
+            "priority": {
+              "rates": { "input": 2.25, "cachedInput": 0.225, "output": 18 },
+              "longContext": { "aboveInputTokens": 200000, "rates": { "input": 4.5, "cachedInput": 0.45, "output": 27 } }
+            },
+            "flex": {
+              "rates": { "input": 0.625, "output": 5 },
+              "longContext": { "aboveInputTokens": 200000, "rates": { "input": 1.25, "output": 7.5 } }
+            }
+          }
+        },
+        {
+          "id": "gemini-2.5-flash",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.3, "cachedInput": 0.03, "output": 2.5 }
+            },
+            "priority": {
+              "rates": { "input": 0.54, "cachedInput": 0.054, "output": 4.5 }
+            },
+            "flex": {
+              "rates": { "input": 0.15, "output": 1.25 }
+            }
+          }
+        },
+        {
+          "id": "gemini-2.5-flash-lite",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.1, "cachedInput": 0.01, "output": 0.4 }
+            },
+            "flex": {
+              "rates": { "input": 0.05, "output": 0.2 }
             }
           }
         }

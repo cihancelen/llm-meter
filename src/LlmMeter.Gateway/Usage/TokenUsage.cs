@@ -39,8 +39,13 @@ public sealed record ProviderUsage(IReadOnlyList<ModelCall> Calls)
 
     public int WebSearches { get; init; }
 
-    /// <summary>Audio tokens have their own prices, which the price book does not carry.</summary>
-    public bool HasAudioTokens { get; init; }
+    /// <summary>Served from a region rather than Google's global endpoint, which costs extra for newer models.</summary>
+    public bool NonGlobal { get; init; }
+
+    public bool HasAudioInput { get; init; }
+
+    /// <summary>The model produced audio or images, which have prices the price book does not carry.</summary>
+    public bool HasMediaOutput { get; init; }
 
     /// <summary>Something was billed on top of the tokens that has no price here. The whole cost is then unknown.</summary>
     public string? UnpricedExtra { get; init; }

@@ -66,11 +66,12 @@ public sealed partial class PriceBook
         return new PriceBook(file);
     }
 
-    public PriceQuote Quote(Provider provider, ProviderUsage usage)
+    /// <param name="at">When the request was made, because prices change.</param>
+    public PriceQuote Quote(Provider provider, ProviderUsage usage, DateTimeOffset at)
     {
-        if (usage.HasAudioTokens)
+        if (usage.HasMediaOutput)
         {
-            return PriceQuote.Unpriced("Audio tokens have separate prices that are not in the price file.");
+            return PriceQuote.Unpriced("Audio and image output have separate prices that are not in the price file.");
         }
 
         if (usage.UnpricedExtra is { } extra)
@@ -79,25 +80,33 @@ public sealed partial class PriceBook
         }
 
         var calls = new List<PricedCall>(usage.Calls.Count);
+        var source = _providers[provider];
+        var webSearchPrice = source.WebSearchPerThousand;
         foreach (var call in usage.Calls)
         {
-            if (!TryFindRates(provider, call, usage.Tier, out var match, out var reason))
+            if (!TryFindRates(provider, call, usage.Tier, DateOnly.FromDateTime(at.UtcDateTime), out var match, out var reason))
             {
                 return PriceQuote.Unpriced(reason);
             }
 
-            var multiplier = usage.UsInference ? match.Model.UsInferenceMultiplier ?? 1m : 1m;
+            if (usage.HasAudioInput && !match.Model.AudioInputAtTextRate)
+            {
+                return PriceQuote.Unpriced("Audio input has a separate price that is not in the price file.");
+            }
+
+            webSearchPrice = match.Model.WebSearchPerThousand ?? webSearchPrice;
+            var multiplier = (usage.UsInference ? match.Model.UsInferenceMultiplier ?? 1m : 1m)
+                * (usage.NonGlobal ? match.Model.NonGlobalMultiplier ?? 1m : 1m);
             var cost = CostOf(call.Tokens, match.Rates) * multiplier;
             calls.Add(new PricedCall(match.Model.Id, usage.Tier, match.LongContext, multiplier, match.Rates, call.Tokens, cost));
         }
 
-        var source = _providers[provider];
-        if (usage.WebSearches > 0 && source.WebSearchPerThousand is null)
+        if (usage.WebSearches > 0 && webSearchPrice is null)
         {
-            return PriceQuote.Unpriced("No web search price for this provider.");
+            return PriceQuote.Unpriced("No web search price for this model.");
         }
 
-        var webSearch = usage.WebSearches * (source.WebSearchPerThousand ?? 0m) / 1000m;
+        var webSearch = usage.WebSearches * (webSearchPrice ?? 0m) / 1000m;
         var snapshot = new PriceSnapshot(File.Version, source.SourceUrl, calls, webSearch);
         return new PriceQuote(PricingStatus.Priced, calls.Sum(c => c.CostUsd) + webSearch, snapshot, null);
     }
@@ -113,22 +122,23 @@ public sealed partial class PriceBook
         Provider provider,
         ModelCall call,
         string tier,
+        DateOnly date,
         out (ModelPrices Model, TokenRates Rates, bool LongContext) match,
         out string reason)
     {
         match = default;
         reason = "";
 
-        // Providers answer with a dated snapshot ("gpt-4.1-2025-04-14") when asked for an alias.
+        // Providers answer with a snapshot ("gpt-4.1-2025-04-14", "gemini-2.5-flash-001") when asked for an alias.
         // Anything else that is not listed, such as a fine-tune, stays unpriced on purpose.
         if (!_models.TryGetValue((provider, call.Model), out var model)
-            && !_models.TryGetValue((provider, SnapshotDate().Replace(call.Model, "")), out model))
+            && !_models.TryGetValue((provider, SnapshotSuffix().Replace(call.Model, "")), out model))
         {
             reason = $"Model '{call.Model}' is not in the price file.";
             return false;
         }
 
-        if (!model.Tiers.TryGetValue(tier, out var prices))
+        if (!model.TiersOn(date).TryGetValue(tier, out var prices))
         {
             reason = $"No '{tier}' tier price for model '{model.Id}'.";
             return false;
@@ -146,6 +156,6 @@ public sealed partial class PriceBook
         return true;
     }
 
-    [GeneratedRegex(@"-(\d{4}-\d{2}-\d{2}|\d{8})$")]
-    private static partial Regex SnapshotDate();
+    [GeneratedRegex(@"-(\d{4}-\d{2}-\d{2}|\d{8}|\d{3})$")]
+    private static partial Regex SnapshotSuffix();
 }

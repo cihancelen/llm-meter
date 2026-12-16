@@ -66,7 +66,7 @@ public sealed class MeteredProxy(
         }
 
         var exchange = new Exchange(id, api, app, user, feature, model, inspection, clock.GetUtcNow());
-        var estimate = prices.Quote(api.Provider, EstimateUsage(exchange, ReservedOutputTokens(api, inspection)));
+        var estimate = prices.Quote(api.Provider, EstimateUsage(exchange, ReservedOutputTokens(api, inspection)), exchange.StartedAt);
         if (estimate.Status == PricingStatus.Unpriced && options.Value.RejectUnpricedModels == true)
         {
             await new GatewayError(
@@ -239,7 +239,7 @@ public sealed class MeteredProxy(
         {
             UsageStatus.None => new PriceQuote(PricingStatus.NotBilled, 0m, null, null),
             UsageStatus.Unknown => PriceQuote.Unpriced("The provider may have billed this request, but no usage was received."),
-            _ => prices.Quote(exchange.Api.Provider, usage!),
+            _ => prices.Quote(exchange.Api.Provider, usage!, exchange.StartedAt),
         };
 
         // With no known cost the reserved estimate stands, so broken requests still count against budgets.

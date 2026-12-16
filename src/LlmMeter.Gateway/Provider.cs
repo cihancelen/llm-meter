@@ -5,6 +5,9 @@ public enum Provider
     OpenAI,
     Anthropic,
     Zai,
+
+    /// <summary>Gemini models on Vertex AI.</summary>
+    Google,
 }
 
 public static class ProviderExtensions
