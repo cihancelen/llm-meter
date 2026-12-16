@@ -58,6 +58,11 @@ public abstract class MockResponder
                 return;
             }
 
+            if (request.Scenario == "stall" && sent == 4)
+            {
+                await Task.Delay(Timeout.Infinite, cancelled);
+            }
+
             if (request.Scenario == "stream-error" && sent == 4)
             {
                 await SendEventAsync(context, "error", new { type = "error", error = new { type = "overloaded_error", message = "Overloaded" } });
