@@ -36,8 +36,8 @@ public sealed class PerplexityTests(TestEnvironment environment) : IAsyncLifetim
         await _priced.DisposeAsync();
     }
 
-    /// <summary>The body Validora's providerCall.ts sends: its sanitized parameters first, then model, messages and stream.</summary>
-    public static string ValidoraBody(string model = "sonar-pro", string? contextSize = "high", bool stream = false, int maxTokens = 1800)
+    /// <summary>A typical research request: sampling parameters and a JSON schema first, then model, messages and stream.</summary>
+    public static string ResearchBody(string model = "sonar-pro", string? contextSize = "high", bool stream = false, int maxTokens = 1800)
     {
         const string Format = """{"type":"json_schema","json_schema":{"schema":{"type":"object","properties":{"competitors":{"type":"array","items":{"type":"string"}}}}}}""";
         const string Messages = """[{"role":"system","content":"You are a market research analyst. Answer in English."},{"role":"user","content":"Find the top competitors of a meal-planning app for students."}]""";
@@ -45,8 +45,8 @@ public sealed class PerplexityTests(TestEnvironment environment) : IAsyncLifetim
         return $"{{\"temperature\":0.1,\"response_format\":{Format},{search}\"max_tokens\":{maxTokens},\"model\":\"{model}\",\"messages\":{Messages},\"stream\":{(stream ? "true" : "false")}}}";
     }
 
-    private static LlmRequest Validora(string key, string? contextSize = "high", bool stream = false, string model = "sonar-pro", string path = Path) =>
-        new(path, key) { CustomBody = ValidoraBody(model, contextSize, stream), User = "user-42", Feature = "analysis-research", Mock = { ["Usage"] = "input=1000;output=500" } };
+    private static LlmRequest Research(string key, string? contextSize = "high", bool stream = false, string model = "sonar-pro", string path = Path) =>
+        new(path, key) { CustomBody = ResearchBody(model, contextSize, stream), User = "user-42", Feature = "analysis-research", Mock = { ["Usage"] = "input=1000;output=500" } };
 
     [Theory]
     [InlineData(Path, false)]
@@ -56,7 +56,7 @@ public sealed class PerplexityTests(TestEnvironment environment) : IAsyncLifetim
     public async Task Requests_and_answers_with_their_sources_pass_through_unchanged(string path, bool stream)
     {
         var capture = Guid.NewGuid().ToString();
-        var request = Validora(_key, stream: stream, path: path);
+        var request = Research(_key, stream: stream, path: path);
         request.Mock["Capture"] = capture;
         request.Mock["Cost"] = "0.0245";
         using var expected = await environment.MockClient.SendAsync((request with { Key = MockRequest.ApiKey }).ToMessage());
@@ -86,7 +86,7 @@ public sealed class PerplexityTests(TestEnvironment environment) : IAsyncLifetim
         await using var strict = environment.StartGateway(configure: b => b.UseSetting("Proxy:RejectUnpricedModels", "true"));
         var key = (await strict.CreateAppAsync()).Key;
         var capture = Guid.NewGuid().ToString();
-        var request = Validora(key);
+        var request = Research(key);
         request.Mock["Capture"] = capture;
 
         using var response = await strict.SendAsync(request);
@@ -102,7 +102,7 @@ public sealed class PerplexityTests(TestEnvironment environment) : IAsyncLifetim
     [InlineData(true)]
     public async Task With_a_price_the_cost_is_the_tokens_plus_the_request_fee_of_the_context_size(bool stream)
     {
-        var request = Validora(_pricedKey, stream: stream);
+        var request = Research(_pricedKey, stream: stream);
         request.Mock["Cost"] = "0.0245";
         using var response = await _priced.SendAsync(request);
         await response.Content.ReadAsByteArrayAsync();
@@ -117,7 +117,7 @@ public sealed class PerplexityTests(TestEnvironment environment) : IAsyncLifetim
     [Fact]
     public async Task A_stated_cost_that_differs_from_the_list_price_is_pointed_out()
     {
-        var request = Validora(_pricedKey);
+        var request = Research(_pricedKey);
         request.Mock["Cost"] = "0.0105"; // As if the request fee were left out.
         using var response = await _priced.SendAsync(request);
         await response.Content.ReadAsByteArrayAsync();
@@ -132,7 +132,7 @@ public sealed class PerplexityTests(TestEnvironment environment) : IAsyncLifetim
     [InlineData("sonar-pro", PricingStatus.Unpriced, null)] // Its default is not, so the fee could be anything.
     public async Task Without_a_context_size_only_a_documented_default_is_charged(string model, PricingStatus status, double? cost)
     {
-        using var response = await _priced.SendAsync(Validora(_pricedKey, contextSize: null, model: model));
+        using var response = await _priced.SendAsync(Research(_pricedKey, contextSize: null, model: model));
         await response.Content.ReadAsByteArrayAsync();
         var record = await _priced.WaitForRecordAsync(response);
 
@@ -142,7 +142,7 @@ public sealed class PerplexityTests(TestEnvironment environment) : IAsyncLifetim
     [Fact]
     public async Task Units_without_a_price_make_the_cost_unknown_even_for_a_priced_model()
     {
-        var request = Validora(_pricedKey);
+        var request = Research(_pricedKey);
         request.Mock["Scenario"] = "extra-units";
         using var response = await _priced.SendAsync(request);
         await response.Content.ReadAsByteArrayAsync();
@@ -158,7 +158,7 @@ public sealed class PerplexityTests(TestEnvironment environment) : IAsyncLifetim
     [InlineData(true, UsageStatus.Estimated)]
     public async Task Missing_usage_is_never_recorded_as_a_certain_cost(bool stream, UsageStatus expected)
     {
-        var request = Validora(_pricedKey, stream: stream);
+        var request = Research(_pricedKey, stream: stream);
         request.Mock["Scenario"] = "no-usage";
         using var response = await _priced.SendAsync(request);
         await response.Content.ReadAsByteArrayAsync();
@@ -180,7 +180,7 @@ public sealed class PerplexityTests(TestEnvironment environment) : IAsyncLifetim
     [Fact]
     public async Task Rate_limits_and_errors_from_perplexity_reach_the_client_unchanged_and_cost_nothing()
     {
-        var request = Validora(_pricedKey);
+        var request = Research(_pricedKey);
         request.Mock["Scenario"] = "error-429";
         using var expected = await environment.MockClient.SendAsync((request with { Key = MockRequest.ApiKey }).ToMessage());
         using var response = await _priced.SendAsync(request);
@@ -196,7 +196,7 @@ public sealed class PerplexityTests(TestEnvironment environment) : IAsyncLifetim
     [Fact]
     public async Task A_client_that_hangs_up_mid_stream_is_charged_an_estimate_with_the_fee()
     {
-        var request = Validora(_pricedKey, stream: true);
+        var request = Research(_pricedKey, stream: true);
         request.Mock["Scenario"] = "stall";
         var response = await _priced.SendAsync(request);
         await (await response.Content.ReadAsStreamAsync()).ReadExactlyAsync(new byte[50]);
@@ -217,7 +217,7 @@ public sealed class PerplexityTests(TestEnvironment environment) : IAsyncLifetim
         await _priced.CreateBudgetAsync(app.App.Id, BudgetScope.App, limit: 0.05m);
         var request = new LlmRequest(Path, app.Key)
         {
-            CustomBody = ValidoraBody(maxTokens: 100),
+            CustomBody = ResearchBody(maxTokens: 100),
             Mock = { ["Usage"] = "input=100;output=100", ["Delay-Ms"] = "300" },
         };
 

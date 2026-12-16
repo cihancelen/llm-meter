@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test'
 import OpenAI from 'openai'
 import { GATEWAY, attribution, createApp, recordsOf } from '../support'
 
-// The body Validora's providerCall.ts sends to Perplexity, with fetch and without streaming.
-const validoraBody = {
+// A typical research request sent with fetch and without streaming.
+const researchBody = {
   temperature: 0.1,
   response_format: { type: 'json_schema', json_schema: { schema: { type: 'object', properties: { competitors: { type: 'array' } } } } },
   web_search_options: { search_context_size: 'high' },
@@ -22,7 +22,7 @@ test('a Sonar search is refused while Perplexity publishes no price for it', asy
   const response = await fetch(`${GATEWAY}/perplexity/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${app.key}`, ...attribution },
-    body: JSON.stringify(validoraBody),
+    body: JSON.stringify(researchBody),
   })
 
   expect(response.status).toBe(400)
