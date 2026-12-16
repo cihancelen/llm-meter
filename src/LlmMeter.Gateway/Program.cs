@@ -32,6 +32,7 @@ services.AddSingleton<BudgetLedger>();
 services.AddSingleton<UsageRecorder>();
 services.AddHostedService(provider => provider.GetRequiredService<UsageRecorder>());
 
+services.AddOptions<PricingOptions>().Bind(builder.Configuration.GetSection(PricingOptions.Section));
 services.AddOptions<AlertOptions>().Bind(builder.Configuration.GetSection(AlertOptions.Section))
     .PostConfigure<IHostEnvironment>((options, environment) => options.Validate(environment.IsDevelopment())).ValidateOnStart();
 services.AddHttpClient(BudgetAlertService.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10))
@@ -64,6 +65,15 @@ AdminKeyAuthentication.EnsureConfigured(app.Configuration, app.Environment);
 if (app.Services.GetRequiredService<IOptions<ProxyOptions>>().Value.RejectUnpricedModels == false)
 {
     app.Logger.LogWarning("Models without a price are allowed. Their cost is missing from every total and from budgets. Set Proxy:RejectUnpricedModels to true to refuse them.");
+}
+
+var pricingOptions = app.Services.GetRequiredService<IOptions<PricingOptions>>().Value;
+var today = DateOnly.FromDateTime(app.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime);
+foreach (var (provider, checkedOn) in PriceFreshness.Stale(app.Services.GetRequiredService<PriceBook>().File, today, pricingOptions.MaxAgeDays))
+{
+    app.Logger.LogWarning(
+        "The {Provider} prices were last checked on {CheckedOn}, more than {Days} days ago. Compare Pricing/pricing.json with the provider's page or update LLM Meter.",
+        provider, checkedOn, pricingOptions.MaxAgeDays);
 }
 
 await LoadStateAsync(app.Services, app.Lifetime.ApplicationStopping);

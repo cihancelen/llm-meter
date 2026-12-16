@@ -36,7 +36,9 @@ public sealed record RequestRow(
     long? InputTokens, long? CachedInputTokens, long? CacheWriteTokens, long? OutputTokens, long? ReasoningTokens,
     PricingStatus PricingStatus, decimal? CostUsd, decimal? ProviderReportedCostUsd, PriceSnapshot? PriceSnapshot, string? Note);
 
-public sealed record ProviderStatus(Provider Provider, bool HasKey, bool IsOfficial, string Host, string PriceSourceUrl, DateOnly PricesCheckedOn, int PricedModels);
+/// <param name="PricesAreOld">Checked longer ago than Pricing:MaxAgeDays, so they may no longer match the provider's page.</param>
+public sealed record ProviderStatus(
+    Provider Provider, bool HasKey, bool IsOfficial, string Host, string PriceSourceUrl, DateOnly PricesCheckedOn, int PricedModels, bool PricesAreOld);
 
 /// <param name="UnpricedModelsAllowed">True if requests to models without a price are forwarded, which leaves gaps in every total.</param>
 public sealed record MetaResponse(string PricingVersion, bool UnpricedModelsAllowed, IReadOnlyList<ProviderStatus> Providers);
@@ -154,13 +156,20 @@ public static class ReportEndpoints
             .ToListAsync(cancellationToken);
     }
 
-    private static MetaResponse Meta(PriceBook prices, UpstreamClient upstream, IOptions<ProxyOptions> options) => new(
-        prices.File.Version,
-        options.Value.RejectUnpricedModels == false,
-        [.. prices.File.Providers.Select(p =>
-        {
-            var host = upstream.BaseUrl(p.Provider).Host;
-            var official = host is "api.openai.com" or "api.anthropic.com" or "api.z.ai" or "api.perplexity.ai" || host.EndsWith(".googleapis.com", StringComparison.Ordinal);
-            return new ProviderStatus(p.Provider, upstream.IsConfigured(p.Provider), official, host, p.SourceUrl, p.CheckedOn, p.Models.Count);
-        })]);
+    private static MetaResponse Meta(
+        PriceBook prices, UpstreamClient upstream, IOptions<ProxyOptions> options, IOptions<PricingOptions> pricing, TimeProvider clock)
+    {
+        var old = PriceFreshness.Stale(prices.File, DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime), pricing.Value.MaxAgeDays)
+            .Select(p => p.Provider)
+            .ToHashSet();
+        return new(
+            prices.File.Version,
+            options.Value.RejectUnpricedModels == false,
+            [.. prices.File.Providers.Select(p =>
+            {
+                var host = upstream.BaseUrl(p.Provider).Host;
+                var official = host is "api.openai.com" or "api.anthropic.com" or "api.z.ai" or "api.perplexity.ai" || host.EndsWith(".googleapis.com", StringComparison.Ordinal);
+                return new ProviderStatus(p.Provider, upstream.IsConfigured(p.Provider), official, host, p.SourceUrl, p.CheckedOn, p.Models.Count, old.Contains(p.Provider));
+            })]);
+    }
 }
