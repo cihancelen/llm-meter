@@ -50,6 +50,17 @@ public sealed class BudgetLedger
         }
     }
 
+    public IReadOnlyList<Budget> Budgets
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _budgets.SelectMany(g => g)];
+            }
+        }
+    }
+
     /// <summary>Adds spend that was not reserved first, such as the history loaded at startup.</summary>
     public void AddSpend(SpendOwner owner, DateTimeOffset at, decimal amountUsd)
     {

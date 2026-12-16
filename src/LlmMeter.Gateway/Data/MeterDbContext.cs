@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using LlmMeter.Gateway.Alerts;
 using LlmMeter.Gateway.Apps;
 using LlmMeter.Gateway.Budgets;
 using LlmMeter.Gateway.Pricing;
@@ -20,6 +21,8 @@ public sealed class MeterDbContext(DbContextOptions<MeterDbContext> options) : D
     public DbSet<Budget> Budgets => Set<Budget>();
 
     public DbSet<UsageRecord> UsageRecords => Set<UsageRecord>();
+
+    public DbSet<BudgetAlert> BudgetAlerts => Set<BudgetAlert>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -51,6 +54,14 @@ public sealed class MeterDbContext(DbContextOptions<MeterDbContext> options) : D
 
             // Nulls count as equal here, so there can be only one "each user" budget per period.
             budget.HasIndex(b => new { b.AppId, b.Scope, b.Subject, b.Period }).IsUnique().AreNullsDistinct(false);
+        });
+
+        modelBuilder.Entity<BudgetAlert>(alert =>
+        {
+            alert.Property(a => a.Id).ValueGeneratedNever();
+            alert.Property(a => a.Subject).HasMaxLength(Attribution.MaxLength);
+            alert.HasOne<Budget>().WithMany().HasForeignKey(a => a.BudgetId).OnDelete(DeleteBehavior.Cascade);
+            alert.HasIndex(a => new { a.BudgetId, a.Subject, a.PeriodStart, a.ThresholdPercent }).IsUnique();
         });
 
         modelBuilder.Entity<UsageRecord>(record =>
