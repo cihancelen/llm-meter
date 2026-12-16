@@ -92,7 +92,7 @@ async Task<HttpStatusCode> SendAsync(string appKey, DemoCall call, string scenar
         "Anthropic" => "/anthropic/v1/messages",
         "Google" => $"/google/v1/publishers/google/models/{model}:streamGenerateContent?alt=sse",
         "Zai" => "/zai/chat/completions",
-        "Perplexity" => "/perplexity/chat/completions",
+        "Perplexity" => "/perplexity/v1/agent",
         _ => isEmbedding ? "/openai/v1/embeddings" : "/openai/v1/chat/completions",
     };
     object body = call.Provider == "Google"
@@ -100,7 +100,7 @@ async Task<HttpStatusCode> SendAsync(string appKey, DemoCall call, string scenar
         : isEmbedding
             ? new { model, input = Prompt }
             : call.Provider == "Perplexity"
-                ? new { model, max_tokens = 2_500, web_search_options = new { search_context_size = "high" }, messages = new[] { new { role = "user", content = Prompt } } }
+                ? new { effort = "low", input = Prompt }
                 : new { model, max_tokens = 8_000, stream = true, messages = new[] { new { role = "user", content = Prompt } } };
 
     using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };

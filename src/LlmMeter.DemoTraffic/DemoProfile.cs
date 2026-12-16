@@ -47,8 +47,8 @@ public sealed class DemoProfile(int seed)
             < 75 => new(at, user, "outline", "Google", "gemini-3.8-flash", Vary(6_000), Vary(2_000), Vary(1_500), Vary(2_800)),
             < 85 => new(at, user, "translate", "Zai", "glm-5.4", Vary(3_500), Vary(500), Vary(3_000), Vary(9_000)),
 
-            // Sonar has no published price, so these show up as requests of unknown cost.
-            < 89 => new(at, user, "market-research", "Perplexity", "sonar-pro", Vary(1_200), 0, Vary(1_500), Vary(14_000)),
+            // Perplexity's Agent API at the "low" effort level, which runs gpt-6-luna with searches.
+            < 89 => new(at, user, "market-research", "Perplexity", "openai/gpt-6-luna", Vary(9_000), Vary(3_000), Vary(1_500), Vary(14_000)),
             < 95 => new(at, user, "search-index", "OpenAI", "text-embedding-3-small", Vary(12_000), 0, 0, Vary(300)),
             _ => Chapter(user, at),
         };

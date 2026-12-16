@@ -156,6 +156,14 @@ function Details({ row, appName }: { row: RequestRow; appName?: string }) {
         ? `${usd(row.priceSnapshot.requestFeeUsd)}${row.priceSnapshot.searchContext ? `, ${row.priceSnapshot.searchContext} context` : ''}`
         : null,
     ],
+    [
+      'Tool fees',
+      row.priceSnapshot?.tools?.length
+        ? row.priceSnapshot.tools
+            .map((tool) => `${tool.units} × ${tool.name === 'sandbox' ? 'sandbox block' : tool.name.replace('_', ' ')} ${usd(tool.costUsd)}`)
+            .join(', ')
+        : null,
+    ],
     ['Cost stated by the provider', row.providerReportedCostUsd === null ? null : `${usd(row.providerReportedCostUsd)}, not counted`],
     ['Token counts', { Reported: 'stated by the provider', Estimated: 'estimated', Unknown: 'unknown', None: null }[row.usageStatus]],
     ['Request id', row.id],
