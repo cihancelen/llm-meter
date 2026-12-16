@@ -8,7 +8,8 @@ namespace LlmMeter.Tests.Integration;
 /// <summary>One Postgres container and one mock provider, shared by every integration test.</summary>
 public sealed class TestEnvironment : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:17-alpine").Build();
+    // Every test starts its own gateway with its own connection pool, which adds up to more than the default of 100.
+    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:17-alpine").WithCommand("-c", "max_connections=500").Build();
     private readonly MockFactory _mock = new();
 
     public HttpClient MockClient { get; private set; } = null!;
