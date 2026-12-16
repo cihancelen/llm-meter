@@ -2,6 +2,8 @@
 
 A self-hosted gateway that sits between your products and the APIs of OpenAI, Anthropic, Z.ai, Perplexity and Google (Gemini on Vertex AI). It forwards each call, works out what it cost, and shows the spend per user, feature, model and provider. Budgets stop a user, a feature or a whole app once a limit is reached.
 
+**Status: before 1.0.** It works and is tested, but has only been run against a mock provider that follows the official documentation, not against the real APIs. Expect changes between minor versions; [CHANGELOG.md](CHANGELOG.md) lists them.
+
 ![Overview with demo data](docs/overview.png)
 
 *Demo data from the traffic generator. One invented user causes most of the spend, and a budget of $1 per day stops them. The banner appears because two requests used a model without a price.*
@@ -78,7 +80,7 @@ cd out && dotnet LlmMeter.Gateway.dll
 
 Outside Development, the gateway refuses to start without an admin key or with the public development key. `/healthz` tells you that the process is alive, and `/readyz` that it also reaches Postgres.
 
-Put it behind HTTPS, because gateway keys and the admin key travel in headers. The gateway applies database migrations when it starts.
+Put it behind HTTPS, because gateway keys and the admin key travel in headers. The Compose file publishes the gateway on 127.0.0.1 only; if you run the image yourself, do not publish port 8080 on a public interface without a reverse proxy in front. The gateway applies database migrations when it starts.
 
 Add an app in the dashboard to get a gateway key. In the product, change the base URL and the key:
 
@@ -100,6 +102,8 @@ await anthropic.messages.create(
 ```
 
 The two headers are optional, and calls without them show up as "not attributed". Use an internal id for the user, not an email address, because the value is stored.
+
+**Your responsibility.** LLM Meter forwards your requests to the providers with your keys. The providers' terms, their data handling and retention, and what you may send them remain your responsibility as the operator, as does telling your users that a gateway and these providers process their requests. LLM Meter itself stores no prompts or answers; see [SECURITY.md](SECURITY.md).
 
 | Provider | Forwarded and metered | Forwarded, free |
 |---|---|---|
@@ -136,7 +140,17 @@ Some details of Google's JavaScript SDK matter here:
 | `Proxy__MaxReservedOutputTokens` | 2000 | Most output tokens a running request reserves in a budget, per model call for agent runs |
 | `Proxy__MaxReservedAgentSteps` | 10 | Most steps of a Perplexity Agent API run that its budget reservation counts |
 | `Proxy__UpstreamIdleTimeout` | 00:10:00 | How long a provider may stay silent |
+| `Alerts__WebhookUrl` | none | Gets a JSON POST when spend under a budget passes a threshold, once per budget, subject and period. HTTPS only outside Development |
+| `Alerts__Thresholds__0`, `__1`... | 80, 100 | Percentages of each budget's limit |
+| `Alerts__Secret` | none | Signs alert bodies with HMAC-SHA256 in `X-Meter-Signature: sha256=...` |
+| `Pricing__MaxAgeDays` | 60 | Warn at startup and in the dashboard when a provider's prices were checked longer ago. 0 turns it off |
 | `Proxy__ShutdownDrain` | 00:05:00 | How long running responses may continue during shutdown. Long enough for a slow non-streaming completion, which has an unknown cost if it is cut off. The host waits 25 seconds more for the usage records, so give your orchestrator at least the sum (Compose: `stop_grace_period`) |
+
+### Alerts and exports
+
+A budget alert is a JSON POST with a `text` field that chat tools such as Slack's incoming webhooks show as a message, and the details beside it (`appName`, `scope`, `subject`, `period`, `limitUsd`, `spentUsd`, `thresholdPercent`, `resetsAt`). Spend is checked every 30 seconds. If spend jumps past two thresholds at once, only the higher one is sent. An alert that fails three times is logged and not retried.
+
+**Export CSV** on the Requests page downloads every request that matches the filters, with tokens, cost and status. Unknown costs are empty, not zero, so a spreadsheet sum does not treat them as free.
 
 ## Compare models before switching
 
@@ -205,17 +219,43 @@ A good order for reading is `Program.cs`, then `MeteredProxy.cs`, then `BudgetLe
 - **Grounded Gemini requests look too expensive at first.** Google gives 5,000 free searches per month, which the gateway does not subtract.
 - **Prices are maintained by hand.** Compare the totals with your provider's invoice from time to time.
 - **It has only been tested against the mock provider.** The mock follows the official API documentation, but no real provider was called.
-- **There is one admin key.** It is kept in the browser's session storage until the tab is closed. Requests refused by the rate limit are not recorded.
+- **There is one admin key.** It is kept in the browser's session storage until the tab is closed. Ten wrong keys lock the address out for five minutes; behind a reverse proxy, that address is the proxy's. Requests refused by the rate limit are not recorded.
+
+## When not to use it
+
+- **You need routing, fallbacks, caching or guardrails.** LLM Meter only forwards and meters. Use a full gateway.
+- **You need traces, prompt management or evaluations of production traffic.** Use an observability tool; it complements a meter.
+- **You run many instances or many tenants.** Budgets live in one process, and there is one admin key.
+- **You use providers or endpoints it does not know.** Everything it cannot meter is refused.
+
+## Alternatives
+
+Checked in December 2026. All of these are larger projects; pick them when their strengths matter more than a small, auditable meter that you run yourself.
+
+| | What it is | Budgets that stop requests | Better choice when |
+|---|---|---|---|
+| [LiteLLM](https://github.com/BerriAI/litellm) | Python SDK and proxy for 100+ providers; MIT, with paid enterprise parts | Per key, user, team, end user, tag and model | You need many providers, routing, fallbacks and an established ecosystem |
+| [Portkey](https://github.com/Portkey-AI/gateway) | AI gateway with routing, guardrails and observability; MIT gateway, now part of Palo Alto Networks | USD limits on virtual keys | You need enterprise security and governance features |
+| [Helicone](https://github.com/Helicone/helicone) | Observability platform and gateway; Apache-2.0, self-hostable | Cost-based rate limits by user or property | You already use it; its maintenance status changed in 2026, so check it first |
+| [Langfuse](https://github.com/langfuse/langfuse) | Tracing, evaluations, prompt management and cost analytics; MIT core | No, it tracks and alerts | You want to understand and improve your LLM calls rather than limit them |
+| [OpenRouter](https://openrouter.ai) | Hosted marketplace: one API and key for hundreds of models | Credit limits per key | You want many models without running anything, and accept its fee and a third party in the data path |
+| [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) | Hosted gateway with fallbacks and bring-your-own-key | Team, project, key and member budgets | You already deploy on Vercel or use the AI SDK |
+
+What LLM Meter does differently: budgets per end user and per feature, set by two headers; a reservation before each call, so parallel requests cannot all slip past a limit; prices from a file with a source and a date, with unknown costs shown as unknown; no prompt storage; one .NET process and Postgres.
 
 ## Roadmap
 
 - Several gateway instances, with budgets in Redis
 - Falling back to another model or provider
 - Semantic cache
-- Alerts for unusual spending
+- Alerts for unusual spending, beyond fixed thresholds
 - Prompt versions
 - Several organisations with their own accounts
 
+## Contributing
+
+Prices go out of date faster than code, and a correction with a link to the provider's page is the most valuable contribution. See [CONTRIBUTING.md](CONTRIBUTING.md) for that and for setting up, tests and project layout. Security problems: [SECURITY.md](SECURITY.md). This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md).
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Bundled components and their licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
