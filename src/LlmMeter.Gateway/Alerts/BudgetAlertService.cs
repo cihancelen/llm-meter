@@ -8,6 +8,7 @@ using LlmMeter.Gateway.Budgets;
 using LlmMeter.Gateway.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace LlmMeter.Gateway.Alerts;
 
@@ -116,30 +117,33 @@ public sealed class BudgetAlertService(
 
     private async Task<bool> TryClaimAsync(MeterDbContext db, BudgetAlert alert, CancellationToken cancellationToken)
     {
-        if (!_claimed.Add((alert.BudgetId, alert.Subject, alert.PeriodStart, alert.ThresholdPercent)))
+        var key = (alert.BudgetId, alert.Subject, alert.PeriodStart, alert.ThresholdPercent);
+        if (_claimed.Contains(key))
         {
             return false;
         }
 
-        var claimed = await db.BudgetAlerts.AnyAsync(
+        // Remembered only once the database has answered: if it cannot be reached, the next check tries again.
+        var isNew = !await db.BudgetAlerts.AnyAsync(
             a => a.BudgetId == alert.BudgetId && a.Subject == alert.Subject && a.PeriodStart == alert.PeriodStart && a.ThresholdPercent >= alert.ThresholdPercent,
             cancellationToken);
-        if (claimed)
+
+        if (isNew)
         {
-            return false;
+            db.BudgetAlerts.Add(alert);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                db.Entry(alert).State = EntityState.Detached;
+                isNew = false;
+            }
         }
 
-        db.BudgetAlerts.Add(alert);
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-            return true;
-        }
-        catch (DbUpdateException)
-        {
-            db.Entry(alert).State = EntityState.Detached;
-            return false;
-        }
+        _claimed.Add(key);
+        return isNew;
     }
 
     private async Task<bool> DeliverAsync(BudgetAlertMessage message, CancellationToken cancellationToken)
