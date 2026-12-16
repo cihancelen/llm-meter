@@ -73,6 +73,11 @@ public sealed partial class PriceBook
             return PriceQuote.Unpriced("Audio tokens have separate prices that are not in the price file.");
         }
 
+        if (usage.UnpricedExtra is { } extra)
+        {
+            return PriceQuote.Unpriced(extra);
+        }
+
         var calls = new List<PricedCall>(usage.Calls.Count);
         foreach (var call in usage.Calls)
         {

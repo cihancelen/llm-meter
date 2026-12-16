@@ -56,6 +56,8 @@ public sealed class GatewayHost : WebApplicationFactory<MeterDbContext>
         builder.UseSetting("Proxy:Providers:OpenAI:ApiKey", MockRequest.ApiKey);
         builder.UseSetting("Proxy:Providers:Anthropic:BaseUrl", new Uri(_upstream, "anthropic").ToString());
         builder.UseSetting("Proxy:Providers:Anthropic:ApiKey", MockRequest.ApiKey);
+        builder.UseSetting("Proxy:Providers:Zai:BaseUrl", new Uri(_upstream, "zai/api/paas/v4").ToString());
+        builder.UseSetting("Proxy:Providers:Zai:ApiKey", MockRequest.ApiKey);
         _configure?.Invoke(builder);
     }
 
@@ -110,6 +112,7 @@ public sealed record LlmRequest(string Path, string Key, string Model = "", bool
     public const string Chat = "/openai/v1/chat/completions";
     public const string Responses = "/openai/v1/responses";
     public const string Embeddings = "/openai/v1/embeddings";
+    public const string Zai = "/zai/api/paas/v4/chat/completions";
     public const string Messages = "/anthropic/v1/messages";
 
     public string? User { get; init; }
@@ -122,7 +125,7 @@ public sealed record LlmRequest(string Path, string Key, string Model = "", bool
     public string? CustomBody { get; init; }
 
     public string Body => CustomBody ?? $$"""
-        {"model":"{{(Model.Length > 0 ? Model : IsAnthropic ? "claude-opus-5-5" : "gpt-6.2-sol")}}","stream":{{(Stream ? "true" : "false")}},"max_tokens":100,"messages":[{"role":"user","content":"{{Prompt}}"}]}
+        {"model":"{{(Model.Length > 0 ? Model : IsAnthropic ? "claude-opus-5-5" : Path.StartsWith("/zai", StringComparison.Ordinal) ? "glm-5.4" : "gpt-6.2-sol")}}","stream":{{(Stream ? "true" : "false")}},"max_tokens":100,"messages":[{"role":"user","content":"{{Prompt}}"}]}
         """;
 
     public Dictionary<string, string> Mock { get; init; } = [];

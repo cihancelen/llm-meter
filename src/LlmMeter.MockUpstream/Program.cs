@@ -1,6 +1,6 @@
 using LlmMeter.MockUpstream;
 
-// Imitates OpenAI and Anthropic closely enough to demo and test the gateway without keys or cost.
+// Imitates the providers closely enough to demo and test the gateway without keys or cost.
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<CaptureStore>();
 
@@ -9,6 +9,7 @@ var app = builder.Build();
 Map("/openai/v1/chat/completions", new ChatCompletionsResponder());
 Map("/openai/v1/responses", new ResponsesResponder());
 Map("/openai/v1/embeddings", new EmbeddingsResponder());
+Map("/zai/api/paas/v4/chat/completions", new ZaiChatResponder());
 Map("/anthropic/v1/messages", new MessagesResponder());
 
 app.MapGet("/openai/v1/models", () => new { @object = "list", data = new[] { new { id = "gpt-6-luna", @object = "model" } } });

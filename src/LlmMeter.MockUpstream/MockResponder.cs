@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace LlmMeter.MockUpstream;
 
-/// <summary>Sends a canned answer in the three shapes the gateway supports, or misbehaves on request.</summary>
+/// <summary>Sends a canned answer in the shapes the gateway supports, or misbehaves on request.</summary>
 public abstract class MockResponder
 {
     private static readonly string[] Words = "This answer is synthetic and comes from the mock provider .".Split(' ');

@@ -4,15 +4,21 @@ namespace LlmMeter.Gateway.Usage;
 
 /// <summary>
 /// Chat Completions. In a stream, usage arrives in one extra chunk before "[DONE]", and only if the
-/// request set <c>stream_options.include_usage</c>.
+/// request set <c>stream_options.include_usage</c>. Z.ai uses the same format with three differences: usage
+/// comes unasked in the last regular chunk, thinking is in <c>reasoning_content</c>, and the results of its
+/// paid web search are in <c>web_search</c>.
 /// </summary>
+/// <see href="https://docs.z.ai/api-reference/llm/chat-completion"/>
 /// <see href="https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create"/>
 public sealed class OpenAIChatUsageReader : UsageReader
 {
+    private bool _searchedTheWeb;
+
     protected override void OnBody(JsonElement body)
     {
         Model = body.String("model") ?? Model;
         SawError |= body.Object("error") is not null;
+        _searchedTheWeb |= body.Array("web_search")?.GetArrayLength() > 0;
 
         if (body.Object("usage") is { } usage
             && usage.Number("prompt_tokens") is { } prompt
@@ -20,7 +26,10 @@ public sealed class OpenAIChatUsageReader : UsageReader
         {
             Reported = OpenAIUsage.Create(
                 Model, body.String("service_tier"), prompt, completion,
-                usage.Object("prompt_tokens_details"), usage.Object("completion_tokens_details"));
+                usage.Object("prompt_tokens_details"), usage.Object("completion_tokens_details")) with
+            {
+                UnpricedExtra = _searchedTheWeb ? "Web searches are charged per use, and the response does not say how many there were." : null,
+            };
         }
     }
 
@@ -36,6 +45,7 @@ public sealed class OpenAIChatUsageReader : UsageReader
             }
 
             ObservedOutputChars += delta.String("content")?.Length ?? 0;
+            ObservedOutputChars += delta.String("reasoning_content")?.Length ?? 0;
             ObservedOutputChars += delta.String("refusal")?.Length ?? 0;
             foreach (var toolCall in delta.Array("tool_calls")?.EnumerateArray() ?? default)
             {
