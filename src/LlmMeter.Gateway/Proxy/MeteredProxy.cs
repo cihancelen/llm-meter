@@ -68,9 +68,13 @@ public sealed class MeteredProxy(
 
         var exchange = new Exchange(id, api, app, user, feature, model, inspection, clock.GetUtcNow());
         var estimate = prices.Quote(api.Provider, EstimateUsage(exchange, ReservedOutputTokens(inspection)));
-        if (estimate.Status == PricingStatus.Unpriced && options.Value.RejectUnpricedModels)
+        if (estimate.Status == PricingStatus.Unpriced && options.Value.RejectUnpricedModels == true)
         {
-            await new GatewayError(400, "unpriced_model", $"{estimate.UnpricedReason} LLM Meter is set to reject models without a price.").WriteAsync(context, api.Provider);
+            await new GatewayError(
+                400,
+                "unpriced_model",
+                $"{estimate.UnpricedReason} LLM Meter refuses requests it cannot price. Add the model to Pricing/pricing.json on the gateway, or set Proxy__RejectUnpricedModels=false to allow models without a price.")
+                .WriteAsync(context, api.Provider);
             return;
         }
 

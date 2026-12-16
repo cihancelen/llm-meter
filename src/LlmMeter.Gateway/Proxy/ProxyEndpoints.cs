@@ -13,7 +13,9 @@ public static class ProxyEndpoints
 
     public static void AddProxy(this IServiceCollection services, IConfiguration configuration)
     {
-        services.Configure<ProxyOptions>(configuration.GetSection(ProxyOptions.Section));
+        services.AddOptions<ProxyOptions>()
+            .Bind(configuration.GetSection(ProxyOptions.Section))
+            .PostConfigure<IHostEnvironment>((options, environment) => options.RejectUnpricedModels ??= !environment.IsDevelopment());
         services.AddSingleton<UpstreamClient>();
         services.AddSingleton<ShutdownDrain>();
         services.AddSingleton<MeteredProxy>();
