@@ -4,9 +4,9 @@ using LlmMeter.Gateway.Pricing;
 namespace LlmMeter.Tests.Pricing;
 
 /// <summary>
-/// Perplexity no longer publishes Sonar prices, so the real price file has none. These are the figures of
-/// ExampleApp's own table (from Perplexity's former pricing page), used only to test the arithmetic. They are
-/// not a statement about what Perplexity charges today.
+/// Perplexity no longer publishes Sonar prices, so the real price file has none. These are figures from
+/// Perplexity's former pricing page, used only to test the arithmetic. They are not a statement about
+/// what Perplexity charges today.
 /// </summary>
 public static class IllustrativePerplexityPrices
 {
