@@ -4,6 +4,7 @@ using LlmMeter.Gateway.Budgets;
 using LlmMeter.Gateway.Data;
 using LlmMeter.Gateway.Pricing;
 using LlmMeter.Gateway.Proxy;
+using LlmMeter.Gateway.Reports;
 using LlmMeter.Gateway.Security;
 using LlmMeter.Gateway.Usage;
 using Microsoft.AspNetCore.Authentication;
@@ -60,6 +61,7 @@ app.MapProxy();
 var admin = app.MapGroup("/api").RequireAuthorization(AdminKeyAuthentication.SchemeName);
 admin.MapAppEndpoints();
 admin.MapBudgetEndpoints();
+admin.MapReportEndpoints();
 
 app.Run();
 
