@@ -59,7 +59,7 @@ The two headers are optional, and calls without them show up as "not attributed"
 
 | Forwarded and metered | Forwarded, free | Refused |
 |---|---|---|
-| OpenAI Chat Completions and Responses, Anthropic Messages | Model lists, Anthropic token counting | Everything else, for example embeddings, images, batches and background responses |
+| OpenAI Chat Completions, Responses and Embeddings, Anthropic Messages | Model lists, Anthropic token counting | Everything else, for example images, audio, batches and background responses |
 
 Other endpoints are refused because they would cost money without being counted.
 

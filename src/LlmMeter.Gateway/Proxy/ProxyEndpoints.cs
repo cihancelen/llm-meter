@@ -59,6 +59,7 @@ public static class ProxyEndpoints
         var openAI = endpoints.MapProviderGroup("/openai", Provider.OpenAI);
         openAI.MapMetered(MeteredApi.ChatCompletions);
         openAI.MapMetered(MeteredApi.Responses);
+        openAI.MapMetered(MeteredApi.Embeddings);
         openAI.MapFree(HttpMethods.Get, "/v1/models/{**rest}", Provider.OpenAI);
 
         var anthropic = endpoints.MapProviderGroup("/anthropic", Provider.Anthropic);

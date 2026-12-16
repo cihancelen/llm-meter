@@ -109,6 +109,7 @@ public sealed record LlmRequest(string Path, string Key, string Model = "", bool
 {
     public const string Chat = "/openai/v1/chat/completions";
     public const string Responses = "/openai/v1/responses";
+    public const string Embeddings = "/openai/v1/embeddings";
     public const string Messages = "/anthropic/v1/messages";
 
     public string? User { get; init; }
@@ -117,7 +118,10 @@ public sealed record LlmRequest(string Path, string Key, string Model = "", bool
 
     public string Prompt { get; init; } = "Hello";
 
-    public string Body => $$"""
+    /// <summary>Replaces the generated chat body.</summary>
+    public string? CustomBody { get; init; }
+
+    public string Body => CustomBody ?? $$"""
         {"model":"{{(Model.Length > 0 ? Model : IsAnthropic ? "claude-opus-5-5" : "gpt-6.2-sol")}}","stream":{{(Stream ? "true" : "false")}},"max_tokens":100,"messages":[{"role":"user","content":"{{Prompt}}"}]}
         """;
 

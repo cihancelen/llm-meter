@@ -66,7 +66,8 @@ public class UsageReaderTests
 
     private static T ReadBody<T>(T reader, string json) where T : UsageReader
     {
-        reader.ReadBody(Encoding.UTF8.GetBytes(json));
+        reader.PushBody(Encoding.UTF8.GetBytes(json));
+        reader.CompleteBody();
         return reader;
     }
 
@@ -182,4 +183,29 @@ public class UsageReaderTests
     [InlineData("{\"usage\":{\"prompt_tokens\":\"many\"}}")]
     public void Garbage_is_reported_as_missing_usage(string body) =>
         Assert.Null(ReadBody(new OpenAIChatUsageReader(), body).Reported);
+
+    [Theory]
+    [InlineData("""{"object":"list","data":[{"embedding":"AACAPgAAgD4=","index":0,"usage":{"prompt_tokens":7}}],"model":"text-embedding-3-small","usage":{"prompt_tokens":1234,"total_tokens":1234}}""")]
+    [InlineData("""{"usage":{"total_tokens":1234,"prompt_tokens":1234},"data":[{"embedding":[0.25,-1e-3]}],"model":"text-embedding-3-small"}""")]
+    public void Embeddings_usage_survives_any_split(string json)
+    {
+        var bytes = Encoding.UTF8.GetBytes(json);
+        for (var size = 1; size <= bytes.Length; size++)
+        {
+            var reader = new EmbeddingsUsageReader();
+            foreach (var chunk in bytes.Chunk(size))
+            {
+                reader.PushBody(chunk);
+            }
+
+            reader.CompleteBody();
+            Assert.Equal(new ModelCall("text-embedding-3-small", new TokenCounts(Input: 1234)), Assert.Single(reader.Reported!.Calls));
+        }
+    }
+
+    [Theory]
+    [InlineData("<html>")]
+    [InlineData("""{"model":"text-embedding-3-small","data":[]}""")]
+    [InlineData("""{"model":"text-embedding-3-small","usage":{"prompt_tokens":"many"}}""")]
+    public void Embeddings_without_usable_usage_report_none(string body) => Assert.Null(ReadBody(new EmbeddingsUsageReader(), body).Reported);
 }

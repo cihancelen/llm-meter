@@ -7,7 +7,7 @@ namespace LlmMeter.MockUpstream;
 /// The parts of a request the mock reacts to. Behaviour is chosen with X-Mock-* headers, which the
 /// gateway passes through like any header it does not know.
 /// </summary>
-public sealed record MockRequest(string Model, bool Stream, bool IncludeUsage, MockUsage Usage, string Scenario, int DelayMs, int Chunks)
+public sealed record MockRequest(string Model, bool Stream, bool IncludeUsage, MockUsage Usage, string Scenario, int DelayMs, int Chunks, JsonElement Body)
 {
     /// <summary>Only this key is accepted, so a client key leaking past the gateway fails loudly.</summary>
     public const string ApiKey = "mock-key";
@@ -31,7 +31,8 @@ public sealed record MockRequest(string Model, bool Stream, bool IncludeUsage, M
             Usage: MockUsage.Parse(headers["X-Mock-Usage"], defaultInput: body.Length / 4),
             Scenario: headers["X-Mock-Scenario"].ToString(),
             DelayMs: int.TryParse(headers["X-Mock-Delay-Ms"], out var delay) ? delay : 5,
-            Chunks: int.TryParse(headers["X-Mock-Chunks"], out var chunks) ? chunks : 8);
+            Chunks: int.TryParse(headers["X-Mock-Chunks"], out var chunks) ? chunks : 8,
+            Body: root.Clone());
     }
 }
 

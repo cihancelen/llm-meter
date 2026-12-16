@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-16",
+  "version": "2026-12-16.2",
   "currency": "USD",
   "unit": "per 1,000,000 tokens",
   "providers": [
@@ -361,6 +361,30 @@
             },
             "fast": {
               "rates": { "input": 0.25, "cachedInput": 0.125, "output": 1 }
+            }
+          }
+        },
+        {
+          "id": "text-embedding-3-small",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.02, "output": 0 }
+            }
+          }
+        },
+        {
+          "id": "text-embedding-3-large",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.13, "output": 0 }
+            }
+          }
+        },
+        {
+          "id": "text-embedding-ada-002",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.10, "output": 0 }
             }
           }
         }

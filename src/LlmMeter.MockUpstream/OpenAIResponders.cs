@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace LlmMeter.MockUpstream;
 
 public abstract class OpenAIResponder : MockResponder
@@ -113,4 +115,28 @@ public sealed class ResponsesResponder : OpenAIResponder
             total_tokens = request.Usage.TotalInput + request.Usage.Output,
         },
     };
+}
+
+public sealed class EmbeddingsResponder : OpenAIResponder
+{
+    protected override object Body(MockRequest request, string text)
+    {
+        var dimensions = request.Body.TryGetProperty("dimensions", out var wanted) ? wanted.GetInt32() : 8;
+        var asBase64 = request.Body.TryGetProperty("encoding_format", out var format) && format.GetString() == "base64";
+        var vector = Enumerable.Repeat(0.25f, dimensions).ToArray();
+        object embedding = asBase64 ? Convert.ToBase64String(System.Runtime.InteropServices.MemoryMarshal.AsBytes<float>(vector)) : vector;
+        return new
+        {
+            @object = "list",
+            data = Enumerable.Range(0, CountInputs(request.Body.GetProperty("input"))).Select(index => new { @object = "embedding", index, embedding }),
+            model = request.Model,
+            usage = request.Scenario == "no-usage" ? null : new { prompt_tokens = request.Usage.Input, total_tokens = request.Usage.Input },
+        };
+    }
+
+    protected override IEnumerable<(string? Name, object Data)> Events(MockRequest request) => throw new NotSupportedException("Embeddings are never streamed.");
+
+    /// <summary>A string or a flat array of token ids is one input; an array of strings or arrays is many.</summary>
+    private static int CountInputs(JsonElement input) =>
+        input.ValueKind == JsonValueKind.Array && input.GetArrayLength() > 0 && input[0].ValueKind != JsonValueKind.Number ? input.GetArrayLength() : 1;
 }
