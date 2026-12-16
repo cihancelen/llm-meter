@@ -25,6 +25,7 @@ services.AddProblemDetails();
 
 services.AddSingleton(TimeProvider.System);
 services.AddSingleton(PriceBook.Load(Path.Combine(AppContext.BaseDirectory, "Pricing", "pricing.json")));
+services.AddSingleton<OneWriteAtATime>();
 services.AddSingleton<AppDirectory>();
 services.AddSingleton<BudgetLedger>();
 services.AddSingleton<UsageRecorder>();
@@ -78,7 +79,7 @@ app.MapHealthChecks("/readyz");
 
 app.MapProxy();
 
-var admin = app.MapGroup("/api").RequireAuthorization(AdminKeyAuthentication.SchemeName);
+var admin = app.MapGroup("/api").RequireAuthorization(AdminKeyAuthentication.SchemeName).AddEndpointFilter(app.Services.GetRequiredService<OneWriteAtATime>());
 admin.MapAppEndpoints();
 admin.MapBudgetEndpoints();
 admin.MapReportEndpoints();
