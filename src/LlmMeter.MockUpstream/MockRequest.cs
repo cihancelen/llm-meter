@@ -7,7 +7,7 @@ namespace LlmMeter.MockUpstream;
 /// The parts of a request the mock reacts to. Behaviour is chosen with X-Mock-* headers, which the
 /// gateway passes through like any header it does not know.
 /// </summary>
-public sealed record MockRequest(string Model, bool Stream, bool IncludeUsage, MockUsage Usage, string Scenario, int DelayMs, int Chunks, JsonElement Body)
+public sealed record MockRequest(string Model, bool Stream, bool IncludeUsage, MockUsage Usage, string Scenario, int DelayMs, int Chunks, JsonElement Body, IHeaderDictionary Headers)
 {
     /// <summary>Only this key is accepted, so a client key leaking past the gateway fails loudly.</summary>
     public const string ApiKey = "mock-key";
@@ -21,9 +21,10 @@ public sealed record MockRequest(string Model, bool Stream, bool IncludeUsage, M
         using var json = JsonDocument.Parse(body);
         var root = json.RootElement;
         var headers = context.Request.Headers;
+        var target = (context.Request.RouteValues["target"] as string)?.Split(':'); // Vertex AI: "model:action".
         return new MockRequest(
-            Model: root.GetProperty("model").GetString()!,
-            Stream: root.TryGetProperty("stream", out var stream) && stream.ValueKind == JsonValueKind.True,
+            Model: target is null ? root.GetProperty("model").GetString()! : target[0],
+            Stream: target is not null ? target[1] == "streamGenerateContent" : root.TryGetProperty("stream", out var stream) && stream.ValueKind == JsonValueKind.True,
             IncludeUsage: root.TryGetProperty("stream_options", out var options)
                 && options.ValueKind == JsonValueKind.Object
                 && options.TryGetProperty("include_usage", out var include)
@@ -32,16 +33,17 @@ public sealed record MockRequest(string Model, bool Stream, bool IncludeUsage, M
             Scenario: headers["X-Mock-Scenario"].ToString(),
             DelayMs: int.TryParse(headers["X-Mock-Delay-Ms"], out var delay) ? delay : 5,
             Chunks: int.TryParse(headers["X-Mock-Chunks"], out var chunks) ? chunks : 8,
-            Body: root.Clone());
+            Body: root.Clone(),
+            Headers: headers);
     }
 }
 
 /// <param name="Input">Input tokens that were neither read from nor written to a cache.</param>
-public sealed record MockUsage(int Input, int Cached, int CacheWrite, int Output)
+public sealed record MockUsage(int Input, int Cached, int CacheWrite, int Output, int Thoughts)
 {
     public int TotalInput => Input + Cached + CacheWrite;
 
-    /// <summary>Reads "input=1200;cached=300;write=0;output=80". Missing parts get a default.</summary>
+    /// <summary>Reads "input=1200;cached=300;write=0;output=80;thoughts=0". Missing parts get a default.</summary>
     public static MockUsage Parse(string? header, int defaultInput)
     {
         var parts = (header ?? "")
@@ -52,7 +54,8 @@ public sealed record MockUsage(int Input, int Cached, int CacheWrite, int Output
             parts.GetValueOrDefault("input", defaultInput),
             parts.GetValueOrDefault("cached"),
             parts.GetValueOrDefault("write"),
-            parts.GetValueOrDefault("output", 40));
+            parts.GetValueOrDefault("output", 40),
+            parts.GetValueOrDefault("thoughts"));
     }
 }
 

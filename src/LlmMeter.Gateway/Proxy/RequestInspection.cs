@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Unicode;
 
 namespace LlmMeter.Gateway.Proxy;
 
@@ -35,9 +36,14 @@ public sealed class RequestInspection
 
     public long? MaxOutputTokens { get; private set; }
 
-    /// <returns>Null if the body is not a JSON object.</returns>
+    /// <returns>Null if the body is not a JSON object in UTF-8.</returns>
     public static RequestInspection? Read(ReadOnlyMemory<byte> body)
     {
+        if (!Utf8.IsValid(body.Span))
+        {
+            return null;
+        }
+
         var inspection = new RequestInspection(body) { _textBytes = body.Length };
         try
         {
@@ -132,9 +138,30 @@ public sealed class RequestInspection
             reader.Read();
             MaxOutputTokens = reader.TokenType == JsonTokenType.Number && reader.TryGetInt64(out var max) ? max : MaxOutputTokens;
         }
+        else if (reader.ValueTextEquals("generationConfig"u8) || reader.ValueTextEquals("generation_config"u8))
+        {
+            ReadGenerationConfig(ref reader);
+        }
         else if (reader.ValueTextEquals("stream_options"u8))
         {
             ReadStreamOptions(ref reader);
+        }
+    }
+
+    private void ReadGenerationConfig(ref Utf8JsonReader reader)
+    {
+        reader.Read();
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            return;
+        }
+
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            var isMax = reader.ValueTextEquals("maxOutputTokens"u8) || reader.ValueTextEquals("max_output_tokens"u8);
+            reader.Read();
+            MaxOutputTokens = isMax && reader.TokenType == JsonTokenType.Number && reader.TryGetInt64(out var max) ? max : MaxOutputTokens;
+            reader.Skip();
         }
     }
 

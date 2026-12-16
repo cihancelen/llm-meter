@@ -36,7 +36,20 @@ public abstract class UsageReader
     }
 
     /// <summary>Called once the whole document has been pushed.</summary>
-    public virtual void CompleteBody() => Parse(_body.WrittenMemory, OnBody);
+    public virtual void CompleteBody() => Parse(_body.WrittenMemory, root =>
+    {
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var element in root.EnumerateArray())
+            {
+                OnEvent(element);
+            }
+        }
+        else
+        {
+            OnBody(root);
+        }
+    });
 
     public void ReadEvent(ReadOnlyMemory<byte> json)
     {
@@ -48,6 +61,11 @@ public abstract class UsageReader
         Parse(json, OnEvent);
     }
 
+    /// <summary>Called once a stream of events has ended normally.</summary>
+    public virtual void CompleteEvents()
+    {
+    }
+
     protected abstract void OnBody(JsonElement body);
 
     protected abstract void OnEvent(JsonElement data);
@@ -57,7 +75,7 @@ public abstract class UsageReader
         try
         {
             using var document = JsonDocument.Parse(json);
-            if (document.RootElement.ValueKind == JsonValueKind.Object)
+            if (document.RootElement.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
             {
                 read(document.RootElement);
             }

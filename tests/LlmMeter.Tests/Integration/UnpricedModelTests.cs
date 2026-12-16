@@ -68,6 +68,19 @@ public sealed class UnpricedModelTests(TestEnvironment environment)
         }
     }
 
+    [Fact]
+    public async Task Gemini_clients_get_the_error_in_googles_format()
+    {
+        await using var gateway = Start("Production", setting: null);
+        var app = await gateway.CreateAppAsync();
+
+        using var response = await gateway.SendAsync(new LlmRequest($"/google/v1beta1/publishers/google/models/{Unknown}:generateContent", app.Key));
+        var error = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error");
+
+        Assert.Equal((400, "INVALID_ARGUMENT"), (error.GetProperty("code").GetInt32(), error.GetProperty("status").GetString()));
+        Assert.Contains(Unknown, error.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
     private GatewayHost Start(string environmentName, string? setting) => environment.StartGateway(configure: builder =>
     {
         builder.UseEnvironment(environmentName);

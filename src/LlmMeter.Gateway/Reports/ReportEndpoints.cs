@@ -148,12 +148,12 @@ public static class ReportEndpoints
             .ToListAsync(cancellationToken);
     }
 
-    private static MetaResponse Meta(PriceBook prices, UpstreamClient upstream, IOptions<ProxyOptions> options) => new(
+    private static MetaResponse Meta(PriceBook prices, UpstreamClient upstream) => new(
         prices.File.Version,
-        [.. prices.File.Providers.Where(p => options.Value.Providers.ContainsKey(p.Provider)).Select(p =>
+        [.. prices.File.Providers.Select(p =>
         {
-            var host = options.Value.Providers[p.Provider].BaseUrl.Host;
-            var official = host is "api.openai.com" or "api.anthropic.com" or "api.z.ai";
+            var host = upstream.BaseUrl(p.Provider).Host;
+            var official = host is "api.openai.com" or "api.anthropic.com" or "api.z.ai" || host.EndsWith(".googleapis.com", StringComparison.Ordinal);
             return new ProviderStatus(p.Provider, upstream.IsConfigured(p.Provider), official, host, p.SourceUrl, p.CheckedOn, p.Models.Count);
         })]);
 }

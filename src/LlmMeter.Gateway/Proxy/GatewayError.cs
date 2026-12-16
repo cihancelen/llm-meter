@@ -26,11 +26,40 @@ public sealed record GatewayError(int Status, string Code, string Message)
             response.Headers.RetryAfter = Math.Ceiling(delay.TotalSeconds).ToString(CultureInfo.InvariantCulture);
         }
 
-        object body = provider == Provider.Anthropic
-            ? new { type = "error", error = new { type = AnthropicType, message = Message } }
-            : new { error = new { message = Message, type = "llm_meter_error", param = (string?)null, code = Code } };
+        object body = provider switch
+        {
+            Provider.Anthropic => new { type = "error", error = new { type = AnthropicType, message = Message } },
+            Provider.Google => new { error = new { code = Status, message = Message, status = GoogleStatus } },
+            _ => new { error = new { message = Message, type = "llm_meter_error", param = (string?)null, code = Code } },
+        };
         await response.WriteAsJsonAsync(body, context.RequestAborted);
     }
+
+    public static GatewayError NotConfigured(Provider provider) =>
+        new(503, "provider_not_configured", provider == Provider.Google
+            ? "LLM Meter has no Google Cloud project for Gemini."
+            : $"LLM Meter has no API key for {provider.DisplayName}.");
+
+    public static GatewayError KeyRejected(Provider provider) =>
+        new(502, "provider_rejected_key", $"{provider.DisplayName} rejected the credentials configured in LLM Meter.");
+
+    public static GatewayError NoGoogleToken { get; } =
+        new(503, "google_credentials_unavailable", "LLM Meter could not get a Google access token. Check its Application Default Credentials.");
+
+    public static GatewayError EndpointNotSupported(HttpRequest request) =>
+        new(404, "endpoint_not_supported", $"LLM Meter does not forward {request.Method} {request.Path}, because it could not meter it.");
+
+    private string GoogleStatus => Status switch
+    {
+        400 => "INVALID_ARGUMENT",
+        401 => "UNAUTHENTICATED",
+        403 => "PERMISSION_DENIED",
+        404 => "NOT_FOUND",
+        429 => "RESOURCE_EXHAUSTED",
+        503 => "UNAVAILABLE",
+        504 => "DEADLINE_EXCEEDED",
+        _ => "INTERNAL",
+    };
 
     private string AnthropicType => Status switch
     {

@@ -58,6 +58,9 @@ public sealed class GatewayHost : WebApplicationFactory<MeterDbContext>
         builder.UseSetting("Proxy:Providers:Anthropic:ApiKey", MockRequest.ApiKey);
         builder.UseSetting("Proxy:Providers:Zai:BaseUrl", new Uri(_upstream, "zai/api/paas/v4").ToString());
         builder.UseSetting("Proxy:Providers:Zai:ApiKey", MockRequest.ApiKey);
+        builder.UseSetting("Proxy:Google:Project", VertexResponder.Project);
+        builder.UseSetting("Proxy:Google:BaseUrl", new Uri(_upstream, "google").ToString());
+        builder.UseSetting("Proxy:Google:MockAccessToken", MockRequest.ApiKey);
         _configure?.Invoke(builder);
     }
 
@@ -113,6 +116,8 @@ public sealed record LlmRequest(string Path, string Key, string Model = "", bool
     public const string Responses = "/openai/v1/responses";
     public const string Embeddings = "/openai/v1/embeddings";
     public const string Zai = "/zai/api/paas/v4/chat/completions";
+    public const string Gemini = "/google/v1beta1/publishers/google/models/gemini-4-argon:generateContent";
+    public const string GeminiStream = "/google/v1beta1/publishers/google/models/gemini-4-argon:streamGenerateContent?alt=sse";
     public const string Messages = "/anthropic/v1/messages";
 
     public string? User { get; init; }
@@ -124,11 +129,19 @@ public sealed record LlmRequest(string Path, string Key, string Model = "", bool
     /// <summary>Replaces the generated chat body.</summary>
     public string? CustomBody { get; init; }
 
-    public string Body => CustomBody ?? $$"""
+    public string Body => CustomBody ?? (IsGoogle ? GeminiBody : ChatBody);
+
+    private string GeminiBody => $$"""
+        {"contents":[{"role":"user","parts":[{"text":"{{Prompt}}"}]}],"generationConfig":{"maxOutputTokens":100} }
+        """;
+
+    private string ChatBody => $$"""
         {"model":"{{(Model.Length > 0 ? Model : IsAnthropic ? "claude-opus-5-5" : Path.StartsWith("/zai", StringComparison.Ordinal) ? "glm-5.4" : "gpt-6.2-sol")}}","stream":{{(Stream ? "true" : "false")}},"max_tokens":100,"messages":[{"role":"user","content":"{{Prompt}}"}]}
         """;
 
     public Dictionary<string, string> Mock { get; init; } = [];
+
+    private bool IsGoogle => Path.StartsWith("/google", StringComparison.Ordinal);
 
     private bool IsAnthropic => Path.StartsWith("/anthropic", StringComparison.Ordinal);
 
@@ -139,6 +152,10 @@ public sealed record LlmRequest(string Path, string Key, string Model = "", bool
         {
             message.Headers.Add("x-api-key", Key);
             message.Headers.Add("anthropic-version", "2026-10-21");
+        }
+        else if (IsGoogle)
+        {
+            message.Headers.Add("x-goog-api-key", Key);
         }
         else
         {

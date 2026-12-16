@@ -9,7 +9,7 @@ namespace LlmMeter.Gateway.Security;
 
 /// <summary>
 /// Identifies the calling app by its gateway key, sent the way each SDK sends its API key: OpenAI as a
-/// bearer token, Anthropic as x-api-key.
+/// bearer token, Anthropic as x-api-key, Google as x-goog-api-key.
 /// </summary>
 public sealed class GatewayKeyAuthentication(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
@@ -19,10 +19,12 @@ public sealed class GatewayKeyAuthentication(
 {
     public const string SchemeName = "GatewayKey";
     public const string ApiKeyHeader = "x-api-key";
+    public const string GoogleApiKeyHeader = "x-goog-api-key";
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        var key = Request.Headers[ApiKeyHeader].ToString() is { Length: > 0 } header ? header : BearerToken.Read(Request);
+        var header = Request.Headers[GoogleApiKeyHeader].ToString() is { Length: > 0 } google ? google : Request.Headers[ApiKeyHeader].ToString();
+        var key = header.Length > 0 ? header : BearerToken.Read(Request);
         if (key is null)
         {
             return Task.FromResult(AuthenticateResult.NoResult());
