@@ -38,6 +38,7 @@ export ConnectionStrings__Postgres='Host=...;Database=...;Username=...;Password=
 export Admin__Key='at least 16 characters'
 export Proxy__Providers__OpenAI__ApiKey='...'
 export Proxy__Providers__Anthropic__ApiKey='...'
+export Proxy__Providers__Zai__ApiKey='...'
 cd out && dotnet LlmMeter.Gateway.dll
 ```
 
@@ -47,6 +48,7 @@ Add an app in the dashboard to get a gateway key. In the product, change the bas
 
 ```ts
 const openai = new OpenAI({ baseURL: 'https://meter.example.com/openai/v1', apiKey: process.env.METER_KEY })
+const zai = new OpenAI({ baseURL: 'https://meter.example.com/zai/api/paas/v4', apiKey: process.env.METER_KEY })
 const anthropic = new Anthropic({ baseURL: 'https://meter.example.com/anthropic', apiKey: process.env.METER_KEY })
 
 await anthropic.messages.create(
@@ -59,7 +61,7 @@ The two headers are optional, and calls without them show up as "not attributed"
 
 | Forwarded and metered | Forwarded, free | Refused |
 |---|---|---|
-| OpenAI Chat Completions, Responses and Embeddings, Anthropic Messages | Model lists, Anthropic token counting | Everything else, for example images, audio, batches and background responses |
+| OpenAI Chat Completions, Responses and Embeddings, Anthropic Messages, Z.ai Chat Completions | Model lists, Anthropic token counting | Everything else, for example images, audio, batches and background responses |
 
 Other endpoints are refused because they would cost money without being counted.
 

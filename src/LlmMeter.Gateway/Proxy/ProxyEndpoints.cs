@@ -56,21 +56,26 @@ public static class ProxyEndpoints
 
     public static void MapProxy(this IEndpointRouteBuilder endpoints)
     {
-        var openAI = endpoints.MapProviderGroup("/openai", Provider.OpenAI);
+        var openAI = endpoints.MapProviderGroup(Provider.OpenAI);
         openAI.MapMetered(MeteredApi.ChatCompletions);
         openAI.MapMetered(MeteredApi.Responses);
         openAI.MapMetered(MeteredApi.Embeddings);
         openAI.MapFree(HttpMethods.Get, "/v1/models/{**rest}", Provider.OpenAI);
 
-        var anthropic = endpoints.MapProviderGroup("/anthropic", Provider.Anthropic);
+        // Z.ai's base URL ends in a path of its own. Clients may replace the whole URL or only the host.
+        var zai = endpoints.MapProviderGroup(Provider.Zai);
+        zai.MapMetered(MeteredApi.ZaiChatCompletions);
+        zai.MapMetered(MeteredApi.ZaiChatCompletions, "/api/paas/v4/chat/completions");
+
+        var anthropic = endpoints.MapProviderGroup(Provider.Anthropic);
         anthropic.MapMetered(MeteredApi.Messages);
         anthropic.MapFree(HttpMethods.Post, "/v1/messages/count_tokens", Provider.Anthropic);
         anthropic.MapFree(HttpMethods.Get, "/v1/models/{**rest}", Provider.Anthropic);
     }
 
-    private static RouteGroupBuilder MapProviderGroup(this IEndpointRouteBuilder endpoints, string prefix, Provider provider)
+    private static RouteGroupBuilder MapProviderGroup(this IEndpointRouteBuilder endpoints, Provider provider)
     {
-        var group = endpoints.MapGroup(prefix)
+        var group = endpoints.MapGroup(provider.RoutePrefix)
             .RequireAuthorization(GatewayKeyAuthentication.SchemeName)
             .RequireRateLimiting(RateLimitPolicy)
             .WithMetadata(new ProviderMetadata(provider));
@@ -82,8 +87,8 @@ public static class ProxyEndpoints
         return group;
     }
 
-    private static void MapMetered(this RouteGroupBuilder group, MeteredApi api) =>
-        group.MapPost(api.Path, (HttpContext context, MeteredProxy proxy) =>
+    private static void MapMetered(this RouteGroupBuilder group, MeteredApi api, string? pattern = null) =>
+        group.MapPost(pattern ?? api.Path, (HttpContext context, MeteredProxy proxy) =>
         {
             if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
             {
@@ -99,7 +104,7 @@ public static class ProxyEndpoints
         {
             if (!upstream.IsConfigured(provider))
             {
-                await new GatewayError(503, "provider_not_configured", $"LLM Meter has no API key for {provider}.").WriteAsync(context, provider);
+                await new GatewayError(503, "provider_not_configured", $"LLM Meter has no API key for {provider.DisplayName}.").WriteAsync(context, provider);
                 return;
             }
 
@@ -111,13 +116,13 @@ public static class ProxyEndpoints
                 body = buffer.ToArray();
             }
 
-            var path = context.Request.Path.Value![("/" + provider).Length..];
+            var path = context.Request.Path.Value![provider.RoutePrefix.Length..];
             try
             {
                 using var response = await upstream.SendAsync(context.Request, provider, path, body, context.RequestAborted);
                 if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                 {
-                    await new GatewayError(502, "provider_rejected_key", $"{provider} rejected the API key configured in LLM Meter.").WriteAsync(context, provider);
+                    await new GatewayError(502, "provider_rejected_key", $"{provider.DisplayName} rejected the API key configured in LLM Meter.").WriteAsync(context, provider);
                     return;
                 }
 
@@ -126,7 +131,7 @@ public static class ProxyEndpoints
             }
             catch (HttpRequestException)
             {
-                await new GatewayError(502, "provider_unreachable", $"{provider} did not answer.") { ShouldRetry = true }.WriteAsync(context, provider);
+                await new GatewayError(502, "provider_unreachable", $"{provider.DisplayName} did not answer.") { ShouldRetry = true }.WriteAsync(context, provider);
             }
         });
 

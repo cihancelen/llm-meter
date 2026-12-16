@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-16.2",
+  "version": "2026-12-16.3",
   "currency": "USD",
   "unit": "per 1,000,000 tokens",
   "providers": [
@@ -557,6 +557,93 @@
           "tiers": {
             "standard": {
               "rates": { "input": 1, "cachedInput": 0.1, "cacheWriteShort": 1.25, "cacheWriteLong": 2, "output": 5 }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "provider": "zai",
+      "sourceUrl": "https://docs.z.ai/guides/overview/pricing",
+      "checkedOn": "2026-12-16",
+      "models": [
+        {
+          "id": "glm-5.4",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 1.4, "cachedInput": 0.26, "output": 4.4 }
+            }
+          }
+        },
+        {
+          "id": "glm-5.3",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 1.4, "cachedInput": 0.26, "output": 4.4 }
+            }
+          }
+        },
+        {
+          "id": "glm-5.3-flash",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.15, "cachedInput": 0.03, "output": 0.5 }
+            }
+          }
+        },
+        {
+          "id": "glm-5.3-flashx",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.37, "cachedInput": 0.075, "output": 1.25 }
+            }
+          }
+        },
+        {
+          "id": "glm-5.3-flashx-legal",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.37, "cachedInput": 0.075, "output": 1.25 }
+            }
+          }
+        },
+        {
+          "id": "glm-5.2",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 1.4, "cachedInput": 0.26, "output": 4.4 }
+            }
+          }
+        },
+        {
+          "id": "glm-5.1",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 1.4, "cachedInput": 0.26, "output": 4.4 }
+            }
+          }
+        },
+        {
+          "id": "glm-5",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 1, "cachedInput": 0.2, "output": 3.2 }
+            }
+          }
+        },
+        {
+          "id": "glm-4.7",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.6, "cachedInput": 0.11, "output": 2.2 }
+            }
+          }
+        },
+        {
+          "id": "glm-4.6",
+          "tiers": {
+            "standard": {
+              "rates": { "input": 0.6, "cachedInput": 0.11, "output": 2.2 }
             }
           }
         }

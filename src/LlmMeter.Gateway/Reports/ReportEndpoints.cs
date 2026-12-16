@@ -153,7 +153,7 @@ public static class ReportEndpoints
         [.. prices.File.Providers.Select(p =>
         {
             var host = options.Value.Providers[p.Provider].BaseUrl.Host;
-            var official = host is "api.openai.com" or "api.anthropic.com";
+            var official = host is "api.openai.com" or "api.anthropic.com" or "api.z.ai";
             return new ProviderStatus(p.Provider, upstream.IsConfigured(p.Provider), official, host, p.SourceUrl, p.CheckedOn, p.Models.Count);
         })]);
 }

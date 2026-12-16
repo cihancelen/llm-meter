@@ -40,5 +40,5 @@ public sealed class GatewayKeyAuthentication(
 
     protected override Task HandleChallengeAsync(AuthenticationProperties properties) =>
         new GatewayError(StatusCodes.Status401Unauthorized, "invalid_gateway_key", "Missing, unknown or revoked LLM Meter key. Use the key of your app, not a provider key.")
-            .WriteAsync(Context, Request.Path.StartsWithSegments("/anthropic") ? Provider.Anthropic : Provider.OpenAI);
+            .WriteAsync(Context, Enum.GetValues<Provider>().First(provider => Request.Path.StartsWithSegments(provider.RoutePrefix)));
 }

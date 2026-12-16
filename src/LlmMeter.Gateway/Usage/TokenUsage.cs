@@ -1,7 +1,7 @@
 namespace LlmMeter.Gateway.Usage;
 
 /// <summary>
-/// Token counts in one vocabulary for both providers. The four input categories never overlap, so
+/// Token counts in one vocabulary for all providers. The four input categories never overlap, so
 /// each can be multiplied by its own price. <see cref="Reasoning"/> is the exception: it is the part
 /// of <see cref="Output"/> spent on thinking, kept for display and never billed twice.
 /// </summary>
@@ -41,6 +41,9 @@ public sealed record ProviderUsage(IReadOnlyList<ModelCall> Calls)
 
     /// <summary>Audio tokens have their own prices, which the price book does not carry.</summary>
     public bool HasAudioTokens { get; init; }
+
+    /// <summary>Something was billed on top of the tokens that has no price here. The whole cost is then unknown.</summary>
+    public string? UnpricedExtra { get; init; }
 
     public TokenCounts Total => Calls.Aggregate(default(TokenCounts), (sum, call) => sum + call.Tokens);
 }

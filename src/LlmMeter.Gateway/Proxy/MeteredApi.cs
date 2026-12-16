@@ -3,6 +3,7 @@ using LlmMeter.Gateway.Usage;
 namespace LlmMeter.Gateway.Proxy;
 
 /// <summary>A provider endpoint the gateway knows how to meter.</summary>
+/// <param name="Path">Appended to the provider's configured base URL.</param>
 public sealed record MeteredApi(Provider Provider, string Path, string Name, Func<UsageReader> CreateUsageReader)
 {
     public static readonly MeteredApi ChatCompletions =
@@ -17,6 +18,10 @@ public sealed record MeteredApi(Provider Provider, string Path, string Name, Fun
             GeneratesText = false,
             MaxInputTokens = 300_000, // OpenAI refuses larger requests, so no estimate needs to be higher.
         };
+
+    /// <summary>Z.ai follows the Chat Completions format, but always ends a stream with the usage and has no option to ask for it.</summary>
+    public static readonly MeteredApi ZaiChatCompletions =
+        new(Provider.Zai, "/chat/completions", "chat.completions", () => new OpenAIChatUsageReader());
 
     public static readonly MeteredApi Messages =
         new(Provider.Anthropic, "/v1/messages", "messages", () => new AnthropicUsageReader());

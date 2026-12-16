@@ -39,7 +39,7 @@ public sealed class MeteredProxy(
 
         if (!upstream.IsConfigured(api.Provider))
         {
-            await new GatewayError(503, "provider_not_configured", $"LLM Meter has no API key for {api.Provider}.").WriteAsync(context, api.Provider);
+            await new GatewayError(503, "provider_not_configured", $"LLM Meter has no API key for {api.Provider.DisplayName}.").WriteAsync(context, api.Provider);
             return;
         }
 
@@ -131,7 +131,7 @@ public sealed class MeteredProxy(
                 logger.LogError("{Provider} rejected the configured API key", provider);
                 exchange.Outcome = RequestOutcome.UpstreamError;
                 exchange.Note = "The provider rejected the gateway's API key.";
-                await new GatewayError(502, "provider_rejected_key", $"{provider} rejected the API key configured in LLM Meter.").WriteAsync(context, provider);
+                await new GatewayError(502, "provider_rejected_key", $"{provider.DisplayName} rejected the API key configured in LLM Meter.").WriteAsync(context, provider);
                 return;
             }
 
@@ -219,7 +219,7 @@ public sealed class MeteredProxy(
         var timedOut = exception is OperationCanceledException;
         exchange.StatusCode = timedOut ? StatusCodes.Status504GatewayTimeout : StatusCodes.Status502BadGateway;
         logger.LogWarning("No answer from {Provider} for request {Id}: {Error}", exchange.Api.Provider, exchange.Id, exception.GetType().Name);
-        await new GatewayError(exchange.StatusCode, timedOut ? "provider_timeout" : "provider_unreachable", $"{exchange.Api.Provider} did not answer.") { ShouldRetry = exchange.NeverSent }
+        await new GatewayError(exchange.StatusCode, timedOut ? "provider_timeout" : "provider_unreachable", $"{exchange.Api.Provider.DisplayName} did not answer.") { ShouldRetry = exchange.NeverSent }
             .WriteAsync(context, exchange.Api.Provider);
     }
 
