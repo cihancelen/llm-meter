@@ -79,6 +79,8 @@ public static class ProxyEndpoints
         var perplexity = endpoints.MapProviderGroup(Provider.Perplexity);
         perplexity.MapMetered(MeteredApi.PerplexityChatCompletions);
         perplexity.MapMetered(MeteredApi.PerplexitySonar);
+        perplexity.MapMetered(MeteredApi.PerplexityAgent);
+        perplexity.MapMetered(MeteredApi.PerplexityResponses);
 
         endpoints.MapProviderGroup(Provider.Google).MapVertex();
 

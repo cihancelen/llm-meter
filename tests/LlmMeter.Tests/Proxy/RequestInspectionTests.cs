@@ -88,4 +88,25 @@ public class RequestInspectionTests
     [InlineData("""{"model":"sonar"}""", null)]
     public void Reads_the_search_context_size_from_the_root_only(string json, string? expected) =>
         Assert.Equal(expected, Read(json)!.SearchContextSize);
+
+    [Fact]
+    public void Reads_what_an_agent_api_run_is_priced_by()
+    {
+        var request = Read("""
+            {"effort":"low@2026-11-11.0","models":["openai/gpt-6.2-sol","anthropic/claude-sonnet-5-5"],"max_steps":8,"service_tier":"flex",
+             "tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}},{"type":"web_search","search_type":"fast","max_tokens":4000},{"type":"fetch_url"}],
+             "input":[{"role":"user","content":"type web_search"}]}
+            """)!;
+
+        Assert.Equal(("low@2026-11-11.0", 8, "flex", "fast"), (request.Effort, request.MaxSteps, request.ServiceTier, request.SearchType));
+        Assert.Equal(["openai/gpt-6.2-sol", "anthropic/claude-sonnet-5-5"], request.Models);
+        Assert.Equal(["function", "web_search", "fetch_url"], request.Tools);
+        Assert.False(request.HasProfile);
+        Assert.Null(request.Model);
+    }
+
+    [Theory]
+    [InlineData("""{"profile":"prof_123","input":"x"}""", true)]
+    [InlineData("""{"profile":null,"input":"x"}""", false)]
+    public void Notices_a_saved_profile(string json, bool expected) => Assert.Equal(expected, Read(json)!.HasProfile);
 }

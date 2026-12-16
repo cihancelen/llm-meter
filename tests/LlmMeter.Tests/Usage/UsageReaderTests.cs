@@ -260,4 +260,59 @@ public class UsageReaderTests
         Assert.True(reader.SawError);
         Assert.Null(reader.Reported);
     }
+
+    // Perplexity's Agent API, as in its streaming documentation: typed events, usage in the last one.
+    private const string AgentStream = """
+        event: response.created
+        data: {"type":"response.created","response":{"model":"openai/gpt-6-luna","status":"in_progress","usage":null}}
+
+        event: response.output_text.delta
+        data: {"type":"response.output_text.delta","delta":"Hello"}
+
+        event: response.completed
+        data: {"type":"response.completed","response":{"model":"openai/gpt-6-luna","effort":"fast@2026-11-11.0","service_tier":"priority","status":"completed","error":null,"usage":{"input_tokens":6599,"output_tokens":657,"total_tokens":7256,"cost":{"currency":"USD","total_cost":0.02913,"tool_calls_cost":0.0025},"input_tokens_details":{"cache_creation_input_tokens":0,"cache_read_input_tokens":3584,"cached_tokens":3584},"tool_calls_details":{"search_web":{"invocation":1},"sandbox":{"cost_usd":0.03,"duration_ms":23592,"invocation":0}},"output_tokens_details":{"reasoning_tokens":12}}}}
+
+
+        """;
+
+    [Theory, MemberData(nameof(ChunkSizes))]
+    public void Perplexity_agent_runs_report_totals_tools_tier_and_effort(int chunkSize)
+    {
+        var reader = ReadStream(new PerplexityAgentUsageReader(), AgentStream, chunkSize);
+
+        var usage = reader.Reported!;
+        Assert.Equal(new TokenCounts(Input: 3015, CachedInput: 3584, Output: 657, Reasoning: 12), usage.Total);
+        Assert.Equal(("openai/gpt-6-luna", "fast", "fast", 0.02913m), (reader.Model, usage.Tier, usage.Effort, usage.ReportedCostUsd));
+        Assert.True(usage.IsRunTotal);
+        Assert.Equal(new ToolUse(1), usage.ToolCalls!["search_web"]);
+        Assert.Equal(new ToolUse(0, 23_592), usage.ToolCalls["sandbox"]);
+        Assert.Equal(5, reader.ObservedOutputChars);
+        Assert.False(reader.SawError);
+    }
+
+    [Fact]
+    public void Perplexity_agent_runs_that_fail_after_the_stream_started_are_noticed()
+    {
+        var reader = ReadStream(new PerplexityAgentUsageReader(), """
+            data: {"type":"response.output_text.delta","delta":"Hel"}
+
+            data: {"type":"response.failed","error":{"code":"internal_error","message":"x","type":"server_error"}}
+
+
+            """, 64);
+
+        Assert.True(reader.SawError);
+        Assert.Null(reader.Reported);
+    }
+
+    [Fact]
+    public void Perplexity_agent_bodies_without_tools_have_none()
+    {
+        var usage = ReadBody(new PerplexityAgentUsageReader(), """
+            {"model":"anthropic/claude-sonnet-5-5","service_tier":"default","usage":{"input_tokens":100,"output_tokens":20,"input_tokens_details":{"cache_creation_input_tokens":30,"cache_read_input_tokens":50}}}
+            """).Reported!;
+
+        Assert.Equal(new TokenCounts(Input: 20, CachedInput: 50, CacheWriteShort: 30, Output: 20), usage.Total);
+        Assert.Equal(("standard", null), (usage.Tier, usage.ToolCalls));
+    }
 }

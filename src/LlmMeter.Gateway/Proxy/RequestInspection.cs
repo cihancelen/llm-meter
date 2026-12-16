@@ -39,6 +39,25 @@ public sealed class RequestInspection
     /// <summary>Perplexity's <c>web_search_options.search_context_size</c>, which decides its request fee.</summary>
     public string? SearchContextSize { get; private set; }
 
+    /// <summary>Perplexity's Agent API: the effort level, which chooses the model, steps and tools itself.</summary>
+    public string? Effort { get; private set; }
+
+    /// <summary>Perplexity's Agent API: a saved configuration whose model and tools the gateway cannot see.</summary>
+    public bool HasProfile { get; private set; }
+
+    /// <summary>A fallback chain of models (Perplexity's <c>models</c>). Only the one that answers is billed.</summary>
+    public IReadOnlyList<string> Models { get; private set; } = [];
+
+    public int? MaxSteps { get; private set; }
+
+    public string? ServiceTier { get; private set; }
+
+    /// <summary>The <c>type</c> of each entry in <c>tools</c>.</summary>
+    public IReadOnlyList<string> Tools { get; private set; } = [];
+
+    /// <summary>The <c>search_type</c> set on a <c>web_search</c> tool, which decides the search fee on Perplexity.</summary>
+    public string? SearchType { get; private set; }
+
     /// <returns>Null if the body is not a JSON object in UTF-8.</returns>
     public static RequestInspection? Read(ReadOnlyMemory<byte> body)
     {
@@ -153,6 +172,105 @@ public sealed class RequestInspection
         {
             ReadWebSearchOptions(ref reader);
         }
+        else if (reader.ValueTextEquals("effort"u8))
+        {
+            Effort = ReadShortString(ref reader);
+        }
+        else if (reader.ValueTextEquals("service_tier"u8))
+        {
+            ServiceTier = ReadShortString(ref reader);
+        }
+        else if (reader.ValueTextEquals("profile"u8))
+        {
+            reader.Read();
+            HasProfile = reader.TokenType is not JsonTokenType.Null;
+            reader.Skip();
+        }
+        else if (reader.ValueTextEquals("max_steps"u8))
+        {
+            reader.Read();
+            MaxSteps = reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var steps) && steps >= 0 ? steps : MaxSteps;
+        }
+        else if (reader.ValueTextEquals("models"u8))
+        {
+            Models = ReadStrings(ref reader);
+        }
+        else if (reader.ValueTextEquals("tools"u8))
+        {
+            ReadTools(ref reader);
+        }
+    }
+
+    private static string? ReadShortString(ref Utf8JsonReader reader)
+    {
+        reader.Read();
+        return reader.TokenType == JsonTokenType.String && reader.ValueSpan.Length <= 64 ? reader.GetString() : null;
+    }
+
+    private static List<string> ReadStrings(ref Utf8JsonReader reader)
+    {
+        var values = new List<string>();
+        reader.Read();
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            reader.Skip();
+            return values;
+        }
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType == JsonTokenType.String && reader.ValueSpan.Length <= 128)
+            {
+                values.Add(reader.GetString()!);
+            }
+
+            reader.Skip();
+        }
+
+        return values;
+    }
+
+    private void ReadTools(ref Utf8JsonReader reader)
+    {
+        reader.Read();
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            reader.Skip();
+            return;
+        }
+
+        var tools = new List<string>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                reader.Skip();
+                continue;
+            }
+
+            string? type = null, searchType = null;
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+            {
+                var isType = reader.ValueTextEquals("type"u8);
+                var isSearchType = reader.ValueTextEquals("search_type"u8);
+                reader.Read();
+                if (reader.TokenType == JsonTokenType.String && reader.ValueSpan.Length <= 64)
+                {
+                    type = isType ? reader.GetString() : type;
+                    searchType = isSearchType ? reader.GetString() : searchType;
+                }
+
+                reader.Skip();
+            }
+
+            if (type is not null)
+            {
+                tools.Add(type);
+                SearchType = type == "web_search" && searchType is not null ? searchType : SearchType;
+            }
+        }
+
+        Tools = tools;
     }
 
     private void ReadWebSearchOptions(ref Utf8JsonReader reader)
