@@ -29,7 +29,14 @@ public static class DemoHistoryEndpoint
         foreach (var call in calls)
         {
             var tokens = new TokenCounts(Input: call.InputTokens, CachedInput: call.CachedInputTokens, Output: call.OutputTokens);
-            var quote = prices.Quote(call.Provider, new ProviderUsage([new ModelCall(call.Model, tokens)]), call.StartedAt);
+            var usage = new ProviderUsage([new ModelCall(call.Model, tokens)]);
+            if (call.Provider == Provider.Perplexity)
+            {
+                // Agent API runs at the "low" effort level search a few times.
+                usage = usage with { IsRunTotal = true, Effort = "low", ToolCalls = new Dictionary<string, ToolUse> { [AgentEffort.SearchTool] = new(1 + (call.OutputTokens % 3)) } };
+            }
+
+            var quote = prices.Quote(call.Provider, usage, call.StartedAt);
             db.UsageRecords.Add(new UsageRecord
             {
                 Id = Guid.CreateVersion7(call.StartedAt),
@@ -41,6 +48,7 @@ public static class DemoHistoryEndpoint
                 {
                     Provider.Anthropic => "messages",
                     Provider.Google => "generateContent",
+                    Provider.Perplexity => "agent",
                     _ when call.Model.StartsWith("text-embedding-", StringComparison.Ordinal) => "embeddings",
                     _ => "chat.completions",
                 },

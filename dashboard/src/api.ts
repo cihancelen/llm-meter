@@ -76,6 +76,9 @@ export interface PriceSnapshot {
   /** Perplexity's fee per request, by search context size. Missing in records made before it existed. */
   requestFeeUsd?: number
   searchContext?: string | null
+  /** Tool fees of a Perplexity Agent API run. Missing in records made before they existed. */
+  toolFeesUsd?: number
+  tools?: { name: string; units: number; unitPriceUsd: number; costUsd: number }[] | null
   calls: { model: string; tier: string; longContext: boolean; multiplier: number; ratesPerMillion: TokenRates; costUsd: number }[]
 }
 
