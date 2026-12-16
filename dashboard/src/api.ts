@@ -1,8 +1,8 @@
 // Mirrors the gateway's response types. Enums travel as strings.
 
-export type Provider = 'OpenAI' | 'Anthropic'
+export type Provider = 'OpenAI' | 'Anthropic' | 'Zai' | 'Google'
 export type Range = 'Day' | 'Week' | 'Month'
-export type Dimension = 'User' | 'Feature' | 'Model'
+export type Dimension = 'User' | 'Feature' | 'Model' | 'Provider'
 export type BudgetScope = 'App' | 'User' | 'Feature'
 export type BudgetPeriod = 'Daily' | 'Monthly'
 export type Outcome = 'Completed' | 'UpstreamError' | 'UpstreamInterrupted' | 'ClientDisconnected' | 'BudgetBlocked'
@@ -42,6 +42,7 @@ export interface SpendPoint {
   start: string
   costUsd: number
   requests: number
+  unknownCostRequests: number
   blockedRequests: number
 }
 
@@ -115,6 +116,7 @@ export interface Budget {
 
 export interface Meta {
   pricingVersion: string
+  unpricedModelsAllowed: boolean
   providers: {
     provider: Provider
     hasKey: boolean

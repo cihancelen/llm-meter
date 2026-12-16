@@ -3,7 +3,7 @@ import type { SpendPoint, TimeSeries } from '../api'
 import { count, day, hour, requests, ticks, usd } from '../format'
 
 const HEIGHT = 220
-const MARGIN = { top: 12, right: 4, bottom: 24, left: 52 }
+const MARGIN = { top: 18, right: 4, bottom: 24, left: 52 }
 
 export function SpendChart({ series }: { series: TimeSeries }) {
   const container = useRef<HTMLDivElement>(null)
@@ -65,6 +65,9 @@ export function SpendChart({ series }: { series: TimeSeries }) {
               <g key={point.start} onPointerEnter={() => setActive(index)} onPointerDown={() => setActive(index)}>
                 <rect x={x} y={MARGIN.top} width={band} height={plotHeight} fill={active === index ? 'var(--sunken)' : 'transparent'} />
                 {point.costUsd > 0 && <path d={column(x + (band - bar) / 2, y(point.costUsd), bar, y(0))} fill="var(--series)" />}
+                {point.unknownCostRequests > 0 && (
+                  <path d={`M${x + band / 2},${y(point.costUsd) - 11}l5,9h-10z`} fill="var(--warn-fill)" stroke="var(--surface)" />
+                )}
                 {index % labelEvery === 0 && (
                   <text x={x + band / 2} y={HEIGHT - 8} textAnchor="middle" className="fill-muted text-[11px]">
                     {label(point)}
@@ -85,11 +88,20 @@ export function SpendChart({ series }: { series: TimeSeries }) {
               {hourly ? `${day(current.start)}, ${hour(current.start)}` : day(current.start)} UTC
               <br />
               {requests(current.requests)}
+              {current.unknownCostRequests > 0 && <b className="text-warn font-medium">, {count(current.unknownCostRequests)} of unknown cost</b>}
               {current.blockedRequests > 0 && `, ${count(current.blockedRequests)} blocked`}
             </p>
           </div>
         )}
       </div>
+      {points.some((point) => point.unknownCostRequests > 0) && (
+        <p className="text-muted flex items-center gap-1.5 text-sm">
+          <svg width="12" height="10" aria-hidden>
+            <path d="M6,0l6,10h-12z" fill="var(--warn-fill)" />
+          </svg>
+          Includes requests of unknown cost, so the bar is too low.
+        </p>
+      )}
       <details className="text-sm">
         <summary className="text-muted hover:text-ink inline-block py-1">Show as table</summary>
         <div className="max-h-64 overflow-auto">
@@ -99,6 +111,7 @@ export function SpendChart({ series }: { series: TimeSeries }) {
                 <th className="py-1 font-medium">{hourly ? 'Hour (UTC)' : 'Day (UTC)'}</th>
                 <th className="text-right font-medium">Spend</th>
                 <th className="text-right font-medium">Requests</th>
+                <th className="text-right font-medium">Unknown cost</th>
                 <th className="text-right font-medium">Blocked</th>
               </tr>
             </thead>
@@ -108,6 +121,7 @@ export function SpendChart({ series }: { series: TimeSeries }) {
                   <td className="py-1">{label(point)}</td>
                   <td className="figure text-right">{usd(point.costUsd)}</td>
                   <td className="figure text-right">{count(point.requests)}</td>
+                  <td className="figure text-right">{count(point.unknownCostRequests)}</td>
                   <td className="figure text-right">{count(point.blockedRequests)}</td>
                 </tr>
               ))}
