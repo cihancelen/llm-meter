@@ -22,6 +22,8 @@ services:
       Proxy__Providers__Anthropic__ApiKey: mock-key
       Proxy__Providers__Zai__BaseUrl: http://mock:8080/zai/api/paas/v4
       Proxy__Providers__Zai__ApiKey: mock-key
+      Proxy__Providers__Perplexity__BaseUrl: http://mock:8080/perplexity
+      Proxy__Providers__Perplexity__ApiKey: mock-key
       Proxy__Google__Project: mock-project
       Proxy__Google__Location: global
       Proxy__Google__BaseUrl: http://mock:8080/google

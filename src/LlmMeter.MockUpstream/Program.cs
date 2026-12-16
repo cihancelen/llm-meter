@@ -11,6 +11,9 @@ Map("/openai/v1/responses", new ResponsesResponder());
 Map("/openai/v1/embeddings", new EmbeddingsResponder());
 Map("/zai/api/paas/v4/chat/completions", new ZaiChatResponder());
 Map("/anthropic/v1/messages", new MessagesResponder());
+var perplexity = new PerplexityResponder();
+Map("/perplexity/chat/completions", perplexity);
+Map("/perplexity/v1/sonar", perplexity);
 
 var vertex = new VertexResponder();
 app.MapPost(VertexResponder.Path, (HttpContext context, CaptureStore captures, string target) => target.EndsWith(":countTokens", StringComparison.Ordinal)

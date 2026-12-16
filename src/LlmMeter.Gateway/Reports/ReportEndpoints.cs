@@ -34,7 +34,7 @@ public sealed record RequestRow(
     Guid Id, Guid AppId, string? User, string? Feature, Provider Provider, string Endpoint, string Model, bool Streamed,
     DateTimeOffset StartedAt, int DurationMs, int? TimeToFirstByteMs, int StatusCode, RequestOutcome Outcome, UsageStatus UsageStatus,
     long? InputTokens, long? CachedInputTokens, long? CacheWriteTokens, long? OutputTokens, long? ReasoningTokens,
-    PricingStatus PricingStatus, decimal? CostUsd, PriceSnapshot? PriceSnapshot, string? Note);
+    PricingStatus PricingStatus, decimal? CostUsd, decimal? ProviderReportedCostUsd, PriceSnapshot? PriceSnapshot, string? Note);
 
 public sealed record ProviderStatus(Provider Provider, bool HasKey, bool IsOfficial, string Host, string PriceSourceUrl, DateOnly PricesCheckedOn, int PricedModels);
 
@@ -150,7 +150,7 @@ public static class ReportEndpoints
                 r.Id, r.AppId, r.UserId, r.Feature, r.Provider, r.Endpoint, r.ServedModel ?? r.RequestedModel, r.Streamed,
                 r.StartedAt, r.DurationMs, r.TimeToFirstByteMs, r.StatusCode, r.Outcome, r.UsageStatus,
                 r.InputTokens, r.CachedInputTokens, r.CacheWriteTokens, r.OutputTokens, r.ReasoningTokens,
-                r.PricingStatus, r.CostUsd, r.PriceSnapshot, r.Note))
+                r.PricingStatus, r.CostUsd, r.ProviderReportedCostUsd, r.PriceSnapshot, r.Note))
             .ToListAsync(cancellationToken);
     }
 
@@ -160,7 +160,7 @@ public static class ReportEndpoints
         [.. prices.File.Providers.Select(p =>
         {
             var host = upstream.BaseUrl(p.Provider).Host;
-            var official = host is "api.openai.com" or "api.anthropic.com" or "api.z.ai" || host.EndsWith(".googleapis.com", StringComparison.Ordinal);
+            var official = host is "api.openai.com" or "api.anthropic.com" or "api.z.ai" or "api.perplexity.ai" || host.EndsWith(".googleapis.com", StringComparison.Ordinal);
             return new ProviderStatus(p.Provider, upstream.IsConfigured(p.Provider), official, host, p.SourceUrl, p.CheckedOn, p.Models.Count);
         })]);
 }

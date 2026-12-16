@@ -33,6 +33,8 @@ export default defineConfig({
         Proxy__Providers__Anthropic__ApiKey: 'mock-key',
         Proxy__Providers__Zai__BaseUrl: `${MOCK}/zai/api/paas/v4`,
         Proxy__Providers__Zai__ApiKey: 'mock-key',
+        Proxy__Providers__Perplexity__BaseUrl: `${MOCK}/perplexity`,
+        Proxy__Providers__Perplexity__ApiKey: 'mock-key',
         Proxy__Google__Project: 'mock-project',
         Proxy__Google__BaseUrl: `${MOCK}/google`,
         Proxy__Google__MockAccessToken: 'mock-key',

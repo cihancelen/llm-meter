@@ -278,6 +278,12 @@ public sealed class MeteredProxy(
         reservation?.Settle(charge);
 
         var tokens = usage?.Total;
+        var reported = usage?.ReportedCostUsd;
+        if (reported is { } stated && quote.CostUsd is { } calculated && Math.Abs(stated - calculated) > Math.Max(0.000001m, stated / 100))
+        {
+            exchange.Note ??= $"The provider stated a cost of ${stated.ToString("0.######", CultureInfo.InvariantCulture)}, which differs from the list price.";
+        }
+
         recorder.Record(new UsageRecord
         {
             Id = exchange.Id,
@@ -302,6 +308,7 @@ public sealed class MeteredProxy(
             ReasoningTokens = tokens?.Reasoning,
             PricingStatus = quote.Status,
             CostUsd = quote.CostUsd,
+            ProviderReportedCostUsd = reported,
             BudgetChargeUsd = charge,
             PriceSnapshot = quote.Snapshot,
             Note = exchange.Note ?? quote.UnpricedReason,
@@ -310,7 +317,13 @@ public sealed class MeteredProxy(
 
     private PriceQuote Price(Exchange exchange, ProviderUsage usage) => prices.Quote(
         exchange.Api.Provider,
-        usage with { NonGlobal = exchange.Api.Provider == Provider.Google && !vertex.Value.IsGlobal },
+        usage with
+        {
+            NonGlobal = exchange.Api.Provider == Provider.Google && !vertex.Value.IsGlobal,
+
+            // The response's own statement wins; before the call, and if it says nothing, the request's choice counts.
+            SearchContext = usage.SearchContext ?? exchange.Inspection.SearchContextSize,
+        },
         exchange.StartedAt);
 
     private static (UsageStatus Status, ProviderUsage? Usage) ResolveUsage(Exchange exchange)

@@ -208,4 +208,56 @@ public class UsageReaderTests
     [InlineData("""{"model":"text-embedding-3-small","data":[]}""")]
     [InlineData("""{"model":"text-embedding-3-small","usage":{"prompt_tokens":"many"}}""")]
     public void Embeddings_without_usable_usage_report_none(string body) => Assert.Null(ReadBody(new EmbeddingsUsageReader(), body).Reported);
+
+    // The legacy Sonar shape: sources in every chunk, and the usage repeated with growing numbers.
+    private const string PerplexityStream = """
+        data: {"id":"p1","model":"sonar-pro","citations":["https://example.com"],"search_results":[{"title":"t","url":"https://example.com"}],"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello"}}],"usage":{"prompt_tokens":900,"completion_tokens":1,"total_tokens":901}}
+
+        data: {"id":"p1","model":"sonar-pro","citations":["https://example.com"],"object":"chat.completion.chunk","choices":[{"index":0,"finish_reason":"stop","delta":{"role":"assistant","content":" world"}}],"usage":{"prompt_tokens":900,"completion_tokens":120,"total_tokens":1020,"search_context_size":"high","cost":{"input_tokens_cost":0.0027,"output_tokens_cost":0.0018,"request_cost":0.014,"total_cost":0.0185}}}
+
+        data: [DONE]
+
+
+        """;
+
+    [Theory, MemberData(nameof(ChunkSizes))]
+    public void Perplexity_streams_count_the_last_usage_with_its_context_size_and_stated_cost(int chunkSize)
+    {
+        var reader = ReadStream(new PerplexityUsageReader(), PerplexityStream, chunkSize);
+
+        var usage = reader.Reported!;
+        Assert.Equal(new TokenCounts(Input: 900, Output: 120), usage.Total);
+        Assert.Equal(("sonar-pro", "high", 0.0185m), (reader.Model, usage.SearchContext, usage.ReportedCostUsd));
+        Assert.Null(usage.UnpricedExtra);
+        Assert.Equal(11, reader.ObservedOutputChars);
+    }
+
+    [Fact]
+    public void Perplexity_bodies_without_size_or_cost_leave_them_unknown()
+    {
+        var usage = ReadBody(new PerplexityUsageReader(), """
+            {"model":"sonar","citations":[],"choices":[{"message":{"content":"x"}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}
+            """).Reported!;
+
+        Assert.Equal((null, null), (usage.SearchContext, usage.ReportedCostUsd));
+    }
+
+    [Fact]
+    public void Perplexity_units_without_a_price_make_the_cost_unknown()
+    {
+        var usage = ReadBody(new PerplexityUsageReader(), """
+            {"model":"sonar-deep-research","usage":{"prompt_tokens":10,"completion_tokens":5,"citation_tokens":300,"num_search_queries":4,"reasoning_tokens":0}}
+            """).Reported!;
+
+        Assert.Equal("Perplexity reported citation tokens and search queries, which have no price in the price file.", usage.UnpricedExtra);
+    }
+
+    [Fact]
+    public void Perplexity_errors_are_noticed()
+    {
+        var reader = ReadBody(new PerplexityUsageReader(), """{"error":{"message":"Invalid model","type":"invalid_model","code":400}}""");
+
+        Assert.True(reader.SawError);
+        Assert.Null(reader.Reported);
+    }
 }

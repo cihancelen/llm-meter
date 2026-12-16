@@ -23,6 +23,13 @@ public sealed record MeteredApi(Provider Provider, string Path, string Name, Fun
     public static readonly MeteredApi ZaiChatCompletions =
         new(Provider.Zai, "/chat/completions", "chat.completions", () => new OpenAIChatUsageReader());
 
+    /// <summary>Perplexity's Sonar API. Its old path and the newer <c>/v1/sonar</c> are the same endpoint.</summary>
+    public static readonly MeteredApi PerplexityChatCompletions =
+        new(Provider.Perplexity, "/chat/completions", "chat.completions", () => new PerplexityUsageReader());
+
+    public static readonly MeteredApi PerplexitySonar =
+        new(Provider.Perplexity, "/v1/sonar", "chat.completions", () => new PerplexityUsageReader());
+
     public static readonly MeteredApi Messages =
         new(Provider.Anthropic, "/v1/messages", "messages", () => new AnthropicUsageReader());
 

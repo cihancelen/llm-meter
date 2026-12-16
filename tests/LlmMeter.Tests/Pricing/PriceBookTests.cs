@@ -172,4 +172,48 @@ public class PriceBookTests
 
         Assert.Equal((PricingStatus.Unpriced, null, "A fee."), (quote.Status, quote.CostUsd, quote.UnpricedReason));
     }
+
+    [Theory]
+    [InlineData("low", 0.0165)]
+    [InlineData("medium", 0.0205)]
+    [InlineData("high", 0.0245)]
+    public void Perplexity_adds_the_request_fee_of_the_search_context_size_to_the_tokens(string size, decimal expected)
+    {
+        // 1,000 input tokens at $3 and 500 output tokens at $15 per million are $0.0105; the fee is $6, $10 or $14 per 1,000 requests.
+        var usage = Usage("sonar-pro", new TokenCounts(Input: 1_000, Output: 500)) with { SearchContext = size };
+
+        var quote = IllustrativePerplexityPrices.Book.Quote(Provider.Perplexity, usage, Checked);
+
+        Assert.Equal(expected, quote.CostUsd);
+        Assert.Equal((expected - 0.0105m, size), (quote.Snapshot!.RequestFeeUsd, quote.Snapshot.SearchContext));
+    }
+
+    [Fact]
+    public void A_documented_default_size_is_charged_when_the_request_names_none() =>
+        Assert.Equal(0.005m + 0.000002m, IllustrativePerplexityPrices.Book.Quote(Provider.Perplexity, Usage("sonar", new TokenCounts(Input: 1, Output: 1)), Checked).CostUsd);
+
+    [Theory]
+    [InlineData(null, "the size is not known")]
+    [InlineData("maximum", "No request fee for search context size 'maximum'")]
+    public void Without_a_known_size_and_fee_the_cost_is_unknown_rather_than_tokens_only(string? size, string reason)
+    {
+        var usage = Usage("sonar-pro", new TokenCounts(Input: 1_000)) with { SearchContext = size };
+
+        var quote = IllustrativePerplexityPrices.Book.Quote(Provider.Perplexity, usage, Checked);
+
+        Assert.Equal((PricingStatus.Unpriced, null), (quote.Status, quote.CostUsd));
+        Assert.Contains(reason, quote.UnpricedReason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("sonar")]
+    [InlineData("sonar-pro")]
+    [InlineData("sonar-reasoning-pro")]
+    [InlineData("sonar-deep-research")]
+    public void Sonar_models_have_no_price_because_perplexity_no_longer_publishes_one(string model)
+    {
+        var quote = Quote(Provider.Perplexity, Usage(model, new TokenCounts(Input: 10)) with { SearchContext = "low" });
+
+        Assert.Equal(PricingStatus.Unpriced, quote.Status);
+    }
 }

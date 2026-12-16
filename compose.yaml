@@ -45,6 +45,7 @@ services:
       Proxy__Providers__OpenAI__ApiKey: ${METER_OPENAI_API_KEY:-}
       Proxy__Providers__Anthropic__ApiKey: ${METER_ANTHROPIC_API_KEY:-}
       Proxy__Providers__Zai__ApiKey: ${METER_ZAI_API_KEY:-}
+      Proxy__Providers__Perplexity__ApiKey: ${METER_PERPLEXITY_API_KEY:-}
       Proxy__Google__Project: ${METER_GOOGLE_PROJECT:-}
       Proxy__Google__Location: ${METER_GOOGLE_LOCATION:-global}
       GOOGLE_APPLICATION_CREDENTIALS: ${METER_GOOGLE_CREDENTIALS_FILE:+/run/google-credentials.json}

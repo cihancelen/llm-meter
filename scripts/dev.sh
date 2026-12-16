@@ -33,6 +33,7 @@ pids+=($!)
   export Proxy__Providers__OpenAI__BaseUrl="http://localhost:$mock_port/openai"
   export Proxy__Providers__Anthropic__BaseUrl="http://localhost:$mock_port/anthropic"
   export Proxy__Providers__Zai__BaseUrl="http://localhost:$mock_port/zai/api/paas/v4"
+  export Proxy__Providers__Perplexity__BaseUrl="http://localhost:$mock_port/perplexity"
   export Proxy__Google__BaseUrl="http://localhost:$mock_port/google"
   exec dotnet "$root/src/LlmMeter.Gateway/bin/Debug/net10.0/LlmMeter.Gateway.dll"
 ) &

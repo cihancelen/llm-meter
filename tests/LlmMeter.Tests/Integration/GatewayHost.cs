@@ -58,6 +58,8 @@ public sealed class GatewayHost : WebApplicationFactory<MeterDbContext>
         builder.UseSetting("Proxy:Providers:Anthropic:ApiKey", MockRequest.ApiKey);
         builder.UseSetting("Proxy:Providers:Zai:BaseUrl", new Uri(_upstream, "zai/api/paas/v4").ToString());
         builder.UseSetting("Proxy:Providers:Zai:ApiKey", MockRequest.ApiKey);
+        builder.UseSetting("Proxy:Providers:Perplexity:BaseUrl", new Uri(_upstream, "perplexity").ToString());
+        builder.UseSetting("Proxy:Providers:Perplexity:ApiKey", MockRequest.ApiKey);
         builder.UseSetting("Proxy:Google:Project", VertexResponder.Project);
         builder.UseSetting("Proxy:Google:BaseUrl", new Uri(_upstream, "google").ToString());
         builder.UseSetting("Proxy:Google:MockAccessToken", MockRequest.ApiKey);
