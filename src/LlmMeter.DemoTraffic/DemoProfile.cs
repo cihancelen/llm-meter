@@ -41,9 +41,12 @@ public sealed class DemoProfile(int seed)
         var user = $"user-{_random.Next(1, 25):00}";
         return _random.Next(100) switch
         {
-            < 55 => new(at, user, "chat", "Anthropic", "claude-haiku-5-5", Vary(2_500), Vary(4_000), Vary(350), Vary(900)),
-            < 80 => new(at, user, "summarise", "OpenAI", "gpt-6-luna", Vary(9_000), 0, Vary(400), Vary(1_100)),
-            < 95 => new(at, user, "cover-brief", "OpenAI", "gpt-6.2-sol", Vary(1_800), Vary(1_000), Vary(900), Vary(5_200)),
+            < 40 => new(at, user, "chat", "Anthropic", "claude-haiku-5-5", Vary(2_500), Vary(4_000), Vary(350), Vary(900)),
+            < 55 => new(at, user, "summarise", "OpenAI", "gpt-6-luna", Vary(9_000), 0, Vary(400), Vary(1_100)),
+            < 63 => new(at, user, "cover-brief", "OpenAI", "gpt-6.2-sol", Vary(1_800), Vary(1_000), Vary(900), Vary(5_200)),
+            < 75 => new(at, user, "outline", "Google", "gemini-3.8-flash", Vary(6_000), Vary(2_000), Vary(1_500), Vary(2_800)),
+            < 85 => new(at, user, "translate", "Zai", "glm-5.4", Vary(3_500), Vary(500), Vary(3_000), Vary(9_000)),
+            < 95 => new(at, user, "search-index", "OpenAI", "text-embedding-3-small", Vary(12_000), 0, 0, Vary(300)),
             _ => Chapter(user, at),
         };
     }
