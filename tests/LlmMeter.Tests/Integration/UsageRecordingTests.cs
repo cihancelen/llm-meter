@@ -3,6 +3,8 @@ using LlmMeter.Gateway.Data;
 using LlmMeter.Gateway.Usage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 
 namespace LlmMeter.Tests.Integration;
 
@@ -28,6 +30,44 @@ public sealed class UsageRecordingTests(TestEnvironment environment)
         var interrupted = Assert.Single(records, r => r.Outcome == RequestOutcome.UpstreamInterrupted);
         Assert.Equal(UsageStatus.Estimated, interrupted.UsageStatus);
         Assert.Contains("gateway shut down", interrupted.Note, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_slow_answer_that_is_not_streamed_finishes_during_shutdown_and_is_priced()
+    {
+        var gateway = environment.StartGateway();
+        var app = await gateway.CreateAppAsync();
+        // The factory's own clients are disposed with it, so this one stands in for a product.
+        using var product = new HttpClient { BaseAddress = gateway.Client.BaseAddress };
+        var request = new LlmRequest(LlmRequest.Chat, app.Key) { Mock = { ["Delay-Ms"] = "3000", ["Usage"] = "input=10;output=10" } };
+        var slow = product.SendAsync(request.ToMessage());
+        await Task.Delay(500);
+
+        var shutdown = gateway.DisposeAsync().AsTask();
+        using var response = await slow;
+        var body = await response.Content.ReadAsStringAsync();
+        await shutdown;
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("\"usage\"", body, StringComparison.Ordinal);
+        var record = Assert.Single(await gateway.QueryAsync(q => q));
+        Assert.Equal((RequestOutcome.Completed, UsageStatus.Reported), (record.Outcome, record.UsageStatus));
+    }
+
+    [Theory]
+    [InlineData(null, 325)] // Five minutes of drain, then time for the usage records.
+    [InlineData("00:00:10", 35)]
+    public async Task The_host_waits_longer_than_the_drain(string? drain, int expectedSeconds)
+    {
+        await using var gateway = environment.StartGateway(configure: b =>
+        {
+            if (drain is not null)
+            {
+                b.UseSetting("Proxy:ShutdownDrain", drain);
+            }
+        });
+
+        Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), gateway.Services.GetRequiredService<IOptions<HostOptions>>().Value.ShutdownTimeout);
     }
 
     [Fact]

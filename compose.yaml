@@ -30,8 +30,9 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
-    # Running responses may drain for 20 seconds before the usage records are written.
-    stop_grace_period: 50s
+    # Running responses may drain for 5 minutes (Proxy__ShutdownDrain), then the usage records are written for up
+    # to 25 seconds. Docker must wait longer than both before it kills the process. Change the two together.
+    stop_grace_period: 330s
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-5140}:8080"
     environment:
