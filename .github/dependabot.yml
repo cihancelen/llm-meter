@@ -5,6 +5,10 @@ updates:
     schedule: { interval: weekly }
     groups:
       nuget: { patterns: ["*"] }
+    ignore:
+      - { dependency-name: "Microsoft.*", update-types: ["version-update:semver-major"] }
+      - { dependency-name: "dotnet-ef", update-types: ["version-update:semver-major"] }
+      - { dependency-name: "Npgsql*", update-types: ["version-update:semver-major"] }
   - package-ecosystem: npm
     directory: /dashboard
     schedule: { interval: weekly }
@@ -21,6 +25,10 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule: { interval: weekly }
+    # Stay on .NET 10 and Node 22, both long-term support. Moving to the next one is a decision, not an update.
+    ignore:
+      - { dependency-name: "dotnet/*", update-types: ["version-update:semver-major"] }
+      - { dependency-name: "node", update-types: ["version-update:semver-major"] }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
