@@ -62,7 +62,7 @@ public sealed class MeteredProxy(
 
         var body = await ReadBodyAsync(context.Request);
         var inspection = RequestInspection.Read(body);
-        var model = target?.Model ?? inspection?.Model;
+        var model = target?.Model ?? inspection?.Model ?? api.DefaultModel;
         if (inspection is null || model is not { Length: > 0 and <= UsageRecorder.MaxModelLength } || model.Any(char.IsControl))
         {
             await new GatewayError(400, "invalid_body", "The request must have a JSON object as its body and name a valid model.").WriteAsync(context, api.Provider);
@@ -95,8 +95,10 @@ public sealed class MeteredProxy(
             return;
         }
 
+        // A free request cannot overspend a budget, so a used-up budget does not stop it either.
         var owner = new SpendOwner(app.Id, user ?? "", feature ?? "");
-        if (ledger.TryReserve(owner, exchange.StartedAt, estimate.CostUsd ?? 0m, out var reservation) is { } denial)
+        BudgetLedger.Reservation? reservation = null;
+        if (!api.IsFree && ledger.TryReserve(owner, exchange.StartedAt, estimate.CostUsd ?? 0m, out reservation) is { } denial)
         {
             exchange.StatusCode = StatusCodes.Status429TooManyRequests;
             exchange.Outcome = RequestOutcome.BudgetBlocked;
@@ -269,6 +271,7 @@ public sealed class MeteredProxy(
         var quote = status switch
         {
             UsageStatus.None => new PriceQuote(PricingStatus.NotBilled, 0m, null, null),
+            _ when exchange.Api.IsFree => PriceQuote.Free,
             UsageStatus.Unknown => PriceQuote.Unpriced("The provider may have billed this request, but no usage was received."),
             _ => Price(exchange, usage!),
         };
@@ -315,7 +318,7 @@ public sealed class MeteredProxy(
         });
     }
 
-    private PriceQuote Price(Exchange exchange, ProviderUsage usage) => prices.Quote(
+    private PriceQuote Price(Exchange exchange, ProviderUsage usage) => exchange.Api.IsFree ? PriceQuote.Free : prices.Quote(
         exchange.Api.Provider,
         usage with
         {

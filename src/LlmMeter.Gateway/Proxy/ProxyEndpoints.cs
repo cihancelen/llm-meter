@@ -67,6 +67,7 @@ public static class ProxyEndpoints
         openAI.MapMetered(MeteredApi.ChatCompletions);
         openAI.MapMetered(MeteredApi.Responses);
         openAI.MapMetered(MeteredApi.Embeddings);
+        openAI.MapMetered(MeteredApi.Moderations);
         openAI.MapFree(HttpMethods.Get, "/v1/models/{**rest}", Provider.OpenAI);
 
         // Z.ai's base URL ends in a path of its own. Clients may replace the whole URL or only the host.

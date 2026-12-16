@@ -101,7 +101,7 @@ The two headers are optional, and calls without them show up as "not attributed"
 
 | Provider | Forwarded and metered | Forwarded, free |
 |---|---|---|
-| OpenAI | Chat Completions, Responses, Embeddings | Model list |
+| OpenAI | Chat Completions, Responses, Embeddings; Moderations, recorded at $0 because [OpenAI does not charge for them](https://developers.openai.com/api/docs/guides/moderation) | Model list |
 | Anthropic | Messages | Model list, token counting |
 | Z.ai | Chat Completions | |
 | Google | `generateContent`, `streamGenerateContent` for Gemini on Vertex AI | `countTokens` |

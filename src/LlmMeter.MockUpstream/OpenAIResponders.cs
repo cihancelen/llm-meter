@@ -140,3 +140,25 @@ public sealed class EmbeddingsResponder : OpenAIResponder
     private static int CountInputs(JsonElement input) =>
         input.ValueKind == JsonValueKind.Array && input.GetArrayLength() > 0 && input[0].ValueKind != JsonValueKind.Number ? input.GetArrayLength() : 1;
 }
+
+/// <summary>Moderation results have no usage: the endpoint is free.</summary>
+public sealed class ModerationsResponder : OpenAIResponder
+{
+    protected override object Body(MockRequest request, string text) => new
+    {
+        id = "modr-mock",
+        model = request.Model.Length > 0 ? request.Model : "omni-moderation-latest",
+        results = new[]
+        {
+            new
+            {
+                flagged = false,
+                categories = new Dictionary<string, bool> { ["harassment"] = false, ["violence"] = false },
+                category_scores = new Dictionary<string, double> { ["harassment"] = 0.0001, ["violence"] = 0.0002 },
+                category_applied_input_types = new Dictionary<string, string[]> { ["harassment"] = ["text"], ["violence"] = ["text"] },
+            },
+        },
+    };
+
+    protected override IEnumerable<(string? Name, object Data)> Events(MockRequest request) => throw new NotSupportedException("Moderations are never streamed.");
+}
