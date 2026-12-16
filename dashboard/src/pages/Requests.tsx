@@ -150,6 +150,13 @@ function Details({ row, appName }: { row: RequestRow; appName?: string }) {
     ['Written to cache', row.cacheWriteTokens === null ? null : row.cacheWriteTokens.toLocaleString('en')],
     ['Output tokens', row.outputTokens === null ? null : row.outputTokens.toLocaleString('en')],
     ['Of those, reasoning', row.reasoningTokens ? row.reasoningTokens.toLocaleString('en') : null],
+    [
+      'Search fee',
+      row.priceSnapshot?.requestFeeUsd
+        ? `${usd(row.priceSnapshot.requestFeeUsd)}${row.priceSnapshot.searchContext ? `, ${row.priceSnapshot.searchContext} context` : ''}`
+        : null,
+    ],
+    ['Cost stated by the provider', row.providerReportedCostUsd === null ? null : `${usd(row.providerReportedCostUsd)}, not counted`],
     ['Token counts', { Reported: 'stated by the provider', Estimated: 'estimated', Unknown: 'unknown', None: null }[row.usageStatus]],
     ['Request id', row.id],
   ]

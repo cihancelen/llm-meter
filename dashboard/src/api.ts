@@ -1,6 +1,6 @@
 // Mirrors the gateway's response types. Enums travel as strings.
 
-export type Provider = 'OpenAI' | 'Anthropic' | 'Zai' | 'Google'
+export type Provider = 'OpenAI' | 'Anthropic' | 'Zai' | 'Google' | 'Perplexity'
 export type Range = 'Day' | 'Week' | 'Month'
 export type Dimension = 'User' | 'Feature' | 'Model' | 'Provider'
 export type BudgetScope = 'App' | 'User' | 'Feature'
@@ -73,6 +73,9 @@ export interface PriceSnapshot {
   pricingVersion: string
   sourceUrl: string
   webSearchUsd: number
+  /** Perplexity's fee per request, by search context size. Missing in records made before it existed. */
+  requestFeeUsd?: number
+  searchContext?: string | null
   calls: { model: string; tier: string; longContext: boolean; multiplier: number; ratesPerMillion: TokenRates; costUsd: number }[]
 }
 
@@ -98,6 +101,8 @@ export interface RequestRow {
   reasoningTokens: number | null
   pricingStatus: PricingStatus
   costUsd: number | null
+  /** What the provider said the request cost. Shown for comparison, never added to totals. */
+  providerReportedCostUsd: number | null
   priceSnapshot: PriceSnapshot | null
   note: string | null
 }
