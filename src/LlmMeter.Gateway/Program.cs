@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using LlmMeter.Gateway.Alerts;
 using LlmMeter.Gateway.Apps;
 using LlmMeter.Gateway.Budgets;
+using LlmMeter.Gateway.Cluster;
 using LlmMeter.Gateway.Data;
 using LlmMeter.Gateway.Demo;
 using LlmMeter.Gateway.Pricing;
@@ -13,12 +14,15 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 var services = builder.Services;
 
+// One pool for EF Core and for the few hot queries written in SQL.
+services.AddSingleton(provider => NpgsqlDataSource.Create(provider.GetRequiredService<IConfiguration>().GetConnectionString("Postgres")!));
 services.AddDbContextFactory<MeterDbContext>((provider, options) => options
-    .UseNpgsql(provider.GetRequiredService<IConfiguration>().GetConnectionString("Postgres"))
+    .UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>())
     .UseSnakeCaseNamingConvention());
 
 services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -29,6 +33,13 @@ services.AddSingleton(PriceBook.Load(Path.Combine(AppContext.BaseDirectory, "Pri
 services.AddSingleton<OneWriteAtATime>();
 services.AddSingleton<AppDirectory>();
 services.AddSingleton<BudgetLedger>();
+
+services.AddOptions<ClusterOptions>().Bind(builder.Configuration.GetSection(ClusterOptions.Section)).PostConfigure(options => options.Validate()).ValidateOnStart();
+services.AddSingleton<ClusterState>();
+services.AddSingleton<ClusterService>();
+
+// Hosted services stop in reverse order: the usage records are written before this instance signs off.
+services.AddHostedService(provider => provider.GetRequiredService<ClusterService>());
 services.AddSingleton<UsageRecorder>();
 services.AddHostedService(provider => provider.GetRequiredService<UsageRecorder>());
 
@@ -111,15 +122,12 @@ if (app.Environment.IsDevelopment())
 
 app.Run();
 
-// The proxy answers from memory, so everything it needs is loaded before the first request is accepted.
+// Everything the proxy keeps in memory is loaded, and this instance has reported to the others, before the first request.
 static async Task LoadStateAsync(IServiceProvider provider, CancellationToken cancellationToken)
 {
     await using var scope = provider.CreateAsyncScope();
     var db = scope.ServiceProvider.GetRequiredService<MeterDbContext>();
-    var ledger = provider.GetRequiredService<BudgetLedger>();
 
     await DatabaseMigrator.MigrateAsync(db, provider.GetRequiredService<IConfiguration>().GetConnectionString("Postgres")!, cancellationToken);
-    await provider.GetRequiredService<AppDirectory>().ReloadAsync(cancellationToken);
-    await ledger.ReloadBudgetsAsync(db, cancellationToken);
-    await ledger.LoadSpendAsync(db, provider.GetRequiredService<TimeProvider>().GetUtcNow(), cancellationToken);
+    await provider.GetRequiredService<ClusterService>().TickAsync(cancellationToken);
 }

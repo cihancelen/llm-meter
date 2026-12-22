@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using LlmMeter.Gateway.Apps;
 using LlmMeter.Gateway.Budgets;
+using LlmMeter.Gateway.Cluster;
 using LlmMeter.Gateway.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -22,8 +23,14 @@ public sealed record BudgetAlertMessage(
 /// configured thresholds. Checking from outside the request path keeps the proxy free of network calls it does not
 /// need, at the cost of an alert arriving up to one interval late.
 /// </summary>
+/// <remarks>
+/// With several instances, only the leader checks (<see cref="ClusterState.IsLeader"/>), and the spend it sees is
+/// that of all instances. Each alert is claimed by a row before it is sent, so even two instances that both believed
+/// they lead could not send it twice. The price is that an alert is sent at most once: if the instance dies between
+/// the claim and the delivery, that alert is lost.
+/// </remarks>
 public sealed class BudgetAlertService(
-    BudgetLedger ledger,
+    ClusterState cluster,
     IDbContextFactory<MeterDbContext> dbFactory,
     IHttpClientFactory httpClientFactory,
     IOptions<AlertOptions> options,
@@ -52,7 +59,10 @@ public sealed class BudgetAlertService(
         {
             try
             {
-                await CheckAsync(stoppingToken);
+                if (cluster.IsLeader)
+                {
+                    await CheckAsync(stoppingToken);
+                }
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -66,10 +76,11 @@ public sealed class BudgetAlertService(
     public async Task CheckAsync(CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
         var due = new List<(Budget Budget, string Subject, decimal Spent, int Threshold)>();
-        foreach (var budget in ledger.Budgets.Where(b => b.LimitUsd > 0))
+        foreach (var budget in await db.Budgets.AsNoTracking().Where(b => b.LimitUsd > 0).ToListAsync(cancellationToken))
         {
-            foreach (var spend in ledger.SpendUnder(budget, now))
+            foreach (var spend in await BudgetLedger.SpendUnderAsync(db, budget, now, cancellationToken))
             {
                 // Only the highest threshold passed is sent, so a sudden jump past two thresholds gives one alert.
                 var passed = options.Value.Thresholds.Where(t => spend.SpentUsd >= budget.LimitUsd * t / 100m).DefaultIfEmpty().Max();
@@ -85,7 +96,6 @@ public sealed class BudgetAlertService(
             return;
         }
 
-        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
         var apps = await db.Apps.AsNoTracking().ToDictionaryAsync(a => a.Id, a => a.Name, cancellationToken);
         foreach (var (budget, subject, spent, threshold) in due)
         {
@@ -124,6 +134,11 @@ public sealed class BudgetAlertService(
         }
 
         // Remembered only once the database has answered: if it cannot be reached, the next check tries again.
+        // The lock makes the check and the insert one step for everyone, so "80%" and "100%" cannot both be claimed.
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await db.Database.ExecuteSqlAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended({alert.BudgetId.ToString()} || '/' || {alert.Subject} || '/' || {alert.PeriodStart.ToString("O", CultureInfo.InvariantCulture)}, 0))",
+            cancellationToken);
         var isNew = !await db.BudgetAlerts.AnyAsync(
             a => a.BudgetId == alert.BudgetId && a.Subject == alert.Subject && a.PeriodStart == alert.PeriodStart && a.ThresholdPercent >= alert.ThresholdPercent,
             cancellationToken);
@@ -142,6 +157,7 @@ public sealed class BudgetAlertService(
             }
         }
 
+        await transaction.CommitAsync(cancellationToken);
         _claimed.Add(key);
         return isNew;
     }

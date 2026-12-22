@@ -8,7 +8,8 @@ public sealed record AppIdentity(Guid Id, string Name, bool InjectStreamUsage);
 
 /// <summary>
 /// An in-memory copy of the active apps, so authenticating a request needs no database round trip and
-/// keeps working while the database is away. Reloaded whenever an admin changes an app.
+/// keeps working while the database is away. Reloaded whenever an admin changes an app on this instance, and within
+/// one <see cref="Cluster.ClusterOptions.SyncInterval"/> when it was changed on another.
 /// </summary>
 public sealed class AppDirectory(IDbContextFactory<MeterDbContext> dbFactory)
 {

@@ -100,23 +100,45 @@ public sealed class MeteredProxy(
         // A free request cannot overspend a budget, so a used-up budget does not stop it either.
         var owner = new SpendOwner(app.Id, user ?? "", feature ?? "");
         BudgetLedger.Reservation? reservation = null;
-        if (!api.IsFree && ledger.TryReserve(owner, exchange.StartedAt, estimate.CostUsd ?? 0m, out reservation) is { } denial)
+        if (!api.IsFree)
         {
-            exchange.StatusCode = StatusCodes.Status429TooManyRequests;
-            exchange.Outcome = RequestOutcome.BudgetBlocked;
-            exchange.Note = Describe(denial);
-            Finish(exchange, reservation: null);
-            await BudgetError(denial, exchange).WriteAsync(context, api.Provider);
-            return;
+            var reserved = await ledger.TryReserveAsync(owner, exchange.Id, exchange.StartedAt, estimate.CostUsd ?? 0m, context.RequestAborted);
+            if (reserved.Denial is { } denial)
+            {
+                exchange.StatusCode = StatusCodes.Status429TooManyRequests;
+                exchange.Outcome = RequestOutcome.BudgetBlocked;
+                exchange.Note = Describe(denial);
+                await FinishAsync(context, exchange, reservation: null, responseComplete: false);
+                await BudgetError(denial, exchange).WriteAsync(context, api.Provider);
+                return;
+            }
+
+            if (reserved.Unavailable)
+            {
+                exchange.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                exchange.Outcome = RequestOutcome.BudgetBlocked;
+                exchange.Note = "The budgets could not be checked because the database did not answer.";
+                await FinishAsync(context, exchange, reservation: null, responseComplete: false);
+                await new GatewayError(503, "budget_unavailable", "LLM Meter could not check the budgets for this request. Try again shortly.")
+                {
+                    RetryAfter = TimeSpan.FromSeconds(2),
+                    ShouldRetry = true,
+                }.WriteAsync(context, api.Provider);
+                return;
+            }
+
+            reservation = reserved.Reservation;
         }
 
+        var forwarded = false;
         try
         {
             await ForwardAsync(context, exchange, body);
+            forwarded = true;
         }
         finally
         {
-            Finish(exchange, reservation);
+            await FinishAsync(context, exchange, reservation, responseComplete: forwarded);
         }
     }
 
@@ -267,7 +289,11 @@ public sealed class MeteredProxy(
                 : (RequestOutcome.UpstreamInterrupted, "The provider connection ended early or timed out.");
     }
 
-    private void Finish(Exchange exchange, BudgetLedger.Reservation? reservation)
+    /// <param name="responseComplete">
+    /// The handler wrote everything it will write, so the response can be ended before the settlement's round trip to
+    /// the database, and the client does not wait for it.
+    /// </param>
+    private async Task FinishAsync(HttpContext context, Exchange exchange, BudgetLedger.Reservation? reservation, bool responseComplete)
     {
         var (status, usage) = ResolveUsage(exchange);
         var quote = status switch
@@ -280,7 +306,23 @@ public sealed class MeteredProxy(
 
         // With no known cost the reserved estimate stands, so broken requests still count against budgets.
         var charge = quote.CostUsd ?? reservation?.EstimateUsd ?? 0m;
-        reservation?.Settle(charge);
+        var settlement = SpendSettlement.Always;
+        if (reservation is not null)
+        {
+            if (responseComplete && !context.RequestAborted.IsCancellationRequested)
+            {
+                try
+                {
+                    await context.Response.CompleteAsync();
+                }
+                catch (Exception exception) when (exception is IOException or InvalidOperationException or OperationCanceledException)
+                {
+                    // The client is gone. The settlement below matters all the same.
+                }
+            }
+
+            settlement = await ledger.TrySettleAsync(reservation, charge) ? SpendSettlement.Done : SpendSettlement.IfHeld;
+        }
 
         var tokens = usage?.Total;
         var reported = usage?.ReportedCostUsd;
@@ -317,7 +359,7 @@ public sealed class MeteredProxy(
             BudgetChargeUsd = charge,
             PriceSnapshot = quote.Snapshot,
             Note = exchange.Note ?? quote.UnpricedReason ?? quote.Note,
-        });
+        }, settlement);
     }
 
     private PriceQuote Price(Exchange exchange, ProviderUsage usage) => exchange.Api.IsFree ? PriceQuote.Free : prices.Quote(

@@ -1,3 +1,10 @@
+using System.Data.Common;
+using LlmMeter.Gateway.Cluster;
+using LlmMeter.Gateway.Data;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using NpgsqlTypes;
+
 namespace LlmMeter.Gateway.Budgets;
 
 /// <summary>Who a request's cost is attributed to. Empty means the client did not say.</summary>
@@ -19,112 +26,295 @@ public sealed record BudgetDenial(Budget Budget, string Subject, decimal SpentUs
 
 public sealed record SubjectSpend(string Subject, decimal SpentUsd, decimal ReservedUsd);
 
+/// <summary>The outcome of a reservation: admitted with or without a hold, refused by a budget, or not decidable.</summary>
+public sealed record ReserveResult(BudgetLedger.Reservation? Reservation, BudgetDenial? Denial, bool Unavailable = false)
+{
+    public static readonly ReserveResult AdmittedWithoutHold = new(null, null);
+}
+
+/// <summary>An amount to add to the counters of one request's owner, for the day and month it started in.</summary>
+public readonly record struct SpendDelta(SpendOwner Owner, DateOnly Day, DateOnly Month, decimal AmountUsd)
+{
+    public static SpendDelta For(SpendOwner owner, DateTimeOffset at, decimal amountUsd) =>
+        new(owner, BudgetPeriod.Daily.StartOn(at), BudgetPeriod.Monthly.StartOn(at), amountUsd);
+}
+
 /// <summary>
-/// Keeps the spend of the current day and month in memory and decides whether a request may start.
+/// Decides whether a request may start, against spend that all instances share through Postgres.
 /// </summary>
 /// <remarks>
-/// The price of a request is only known once it ends, so checking recorded spend alone would let any
-/// number of parallel requests through. Each admitted request therefore reserves an estimate, and the
-/// check and the reservation happen under one lock. A request is admitted while spent + reserved is
-/// below the limit, which means the last one admitted can still cross it: the overshoot is bounded by
-/// that request plus whatever the estimates got wrong.
+/// The price of a request is only known once it ends, so checking recorded spend alone would let any number of
+/// parallel requests through. Each admitted request therefore holds an estimate, and the check and the hold happen in
+/// one database function that locks the counter of every budget that applies (<c>meter_reserve</c> in the
+/// <c>SeveralInstances</c> migration). Requests on all instances queue on that lock, so the guarantee is the same as
+/// with one process: a request is admitted while spent + reserved is below the limit, which means the last one
+/// admitted can still cross it, by that request plus whatever the estimates got wrong.
 ///
-/// State lives in this process. Running two gateways would give each its own ledger.
+/// The real cost replaces the hold right after the response (<see cref="TrySettleAsync"/>), or, if that fails, when
+/// the usage record is written. Holds of an instance that stops reporting are charged at their estimate by the leader
+/// (<see cref="ReapAsync"/>), so a crash cannot make spend disappear.
+///
+/// The budgets themselves are also kept in memory, for one purpose: if Postgres cannot be reached, requests that no
+/// budget applies to still go through, and the others are refused.
 /// </remarks>
-public sealed class BudgetLedger
+public sealed class BudgetLedger(NpgsqlDataSource database, IDbContextFactory<MeterDbContext> dbFactory, ClusterState cluster, ILogger<BudgetLedger> logger)
 {
-    private static readonly BudgetScope[] Scopes = Enum.GetValues<BudgetScope>();
-    private static readonly BudgetPeriod[] Periods = Enum.GetValues<BudgetPeriod>();
+    /// <summary>How long a reservation may wait for the database before the request is treated as undecidable.</summary>
+    public static readonly TimeSpan DatabaseTimeout = TimeSpan.FromSeconds(3);
 
-    private readonly Lock _lock = new();
-    private readonly Dictionary<SpendKey, Balance> _balances = [];
-    private ILookup<Guid, Budget> _budgets = Array.Empty<Budget>().ToLookup(b => b.AppId);
-    private DateOnly _lastPruned;
+    /// <summary>A request that runs this long without settling is charged at its estimate, even if its instance is alive.</summary>
+    public static readonly TimeSpan MaxHoldAge = TimeSpan.FromDays(1);
 
-    public void SetBudgets(IEnumerable<Budget> budgets)
+    // Every writer adds to counters in this order, so that two transactions never wait for each other in a circle.
+    private static readonly (BudgetScope Scope, BudgetPeriod Period)[] CounterOrder =
+    [
+        (BudgetScope.App, BudgetPeriod.Daily), (BudgetScope.App, BudgetPeriod.Monthly),
+        (BudgetScope.Feature, BudgetPeriod.Daily), (BudgetScope.Feature, BudgetPeriod.Monthly),
+        (BudgetScope.User, BudgetPeriod.Daily), (BudgetScope.User, BudgetPeriod.Monthly),
+    ];
+
+    private volatile ILookup<Guid, Budget> _budgets = Array.Empty<Budget>().ToLookup(b => b.AppId);
+
+    public IReadOnlyList<Budget> Budgets => [.. _budgets.SelectMany(g => g)];
+
+    public async Task ReloadBudgetsAsync(CancellationToken cancellationToken)
     {
-        var lookup = budgets.ToLookup(b => b.AppId);
-        lock (_lock)
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        _budgets = (await db.Budgets.AsNoTracking().ToListAsync(cancellationToken)).ToLookup(b => b.AppId);
+    }
+
+    public async Task<ReserveResult> TryReserveAsync(SpendOwner owner, Guid requestId, DateTimeOffset now, decimal estimateUsd, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(DatabaseTimeout);
+        try
         {
-            _budgets = lookup;
+            await using var command = database.CreateCommand("SELECT * FROM meter_reserve($1, $2, $3, $4, $5, $6, $7, $8)");
+            command.Parameters.Add(new() { Value = requestId });
+            command.Parameters.Add(new() { Value = cluster.InstanceId });
+            command.Parameters.Add(new() { Value = owner.AppId });
+            command.Parameters.Add(new() { Value = owner.User, NpgsqlDbType = NpgsqlDbType.Text });
+            command.Parameters.Add(new() { Value = owner.Feature, NpgsqlDbType = NpgsqlDbType.Text });
+            command.Parameters.Add(new() { Value = BudgetPeriod.Daily.StartOn(now) });
+            command.Parameters.Add(new() { Value = BudgetPeriod.Monthly.StartOn(now) });
+            command.Parameters.Add(new() { Value = estimateUsd });
+            await using var reader = await command.ExecuteReaderAsync(timeout.Token);
+            if (!await reader.ReadAsync(timeout.Token))
+            {
+                return new ReserveResult(new Reservation(requestId, estimateUsd), null);
+            }
+
+            var budget = new Budget
+            {
+                Id = reader.GetGuid(0),
+                AppId = owner.AppId,
+                Scope = Enum.Parse<BudgetScope>(reader.GetString(1)),
+                Subject = reader.IsDBNull(2) ? null : reader.GetString(2),
+                Period = Enum.Parse<BudgetPeriod>(reader.GetString(3)),
+                LimitUsd = reader.GetDecimal(4),
+            };
+            return new ReserveResult(null, new BudgetDenial(budget, owner.SubjectFor(budget.Scope), reader.GetDecimal(5), reader.GetDecimal(6), budget.Period.ResetsAt(now)));
+        }
+        catch (Exception exception) when (exception is DbException or TimeoutException or ObjectDisposedException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            if (!ApplicableBudgets(owner).Any())
+            {
+                return ReserveResult.AdmittedWithoutHold;
+            }
+
+            logger.LogWarning("Budgets could not be checked, so a request was refused: {Error}", exception.Message);
+            return new ReserveResult(null, null, Unavailable: true);
         }
     }
 
-    public IReadOnlyList<Budget> Budgets
+    /// <summary>Replaces the hold with the final charge. False if the database could not confirm it; the usage record then does it.</summary>
+    public async Task<bool> TrySettleAsync(Reservation reservation, decimal chargeUsd)
     {
-        get
+        using var timeout = new CancellationTokenSource(DatabaseTimeout);
+        try
         {
-            lock (_lock)
-            {
-                return [.. _budgets.SelectMany(g => g)];
-            }
+            await using var command = database.CreateCommand("SELECT meter_settle($1, $2)");
+            command.Parameters.Add(new() { Value = reservation.HoldId });
+            command.Parameters.Add(new() { Value = chargeUsd });
+            await command.ExecuteNonQueryAsync(timeout.Token);
+            return true;
         }
-    }
-
-    /// <summary>Adds spend that was not reserved first, such as the history loaded at startup.</summary>
-    public void AddSpend(SpendOwner owner, DateTimeOffset at, decimal amountUsd)
-    {
-        lock (_lock)
+        catch (Exception exception) when (exception is DbException or TimeoutException or ObjectDisposedException or OperationCanceledException)
         {
-            foreach (var balance in BalancesFor(owner, at))
-            {
-                balance.Spent += amountUsd;
-            }
-        }
-    }
-
-    public BudgetDenial? TryReserve(SpendOwner owner, DateTimeOffset now, decimal estimateUsd, out Reservation? reservation)
-    {
-        lock (_lock)
-        {
-            PruneEndedPeriods(now);
-
-            foreach (var budget in ApplicableBudgets(owner))
-            {
-                var subject = owner.SubjectFor(budget.Scope);
-                var balance = BalanceOf(new SpendKey(owner.AppId, budget.Scope, subject, budget.Period, budget.Period.StartOn(now)));
-                if (balance.Spent + balance.Reserved >= budget.LimitUsd)
-                {
-                    reservation = null;
-                    return new BudgetDenial(budget, subject, balance.Spent, balance.Reserved, budget.Period.ResetsAt(now));
-                }
-            }
-
-            var balances = BalancesFor(owner, now).ToArray();
-            foreach (var balance in balances)
-            {
-                balance.Reserved += estimateUsd;
-            }
-
-            reservation = new Reservation(this, balances, estimateUsd);
-            return null;
+            logger.LogWarning("A reservation could not be settled now and is settled with its usage record: {Error}", exception.Message);
+            return false;
         }
     }
 
     /// <summary>Current spend under a budget, highest first. A budget for "each user" yields one entry per user.</summary>
-    public IReadOnlyList<SubjectSpend> SpendUnder(Budget budget, DateTimeOffset now)
+    public static async Task<IReadOnlyList<SubjectSpend>> SpendUnderAsync(MeterDbContext db, Budget budget, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        lock (_lock)
+        var start = budget.Period.StartOn(now);
+        var counters = db.SpendCounters.AsNoTracking()
+            .Where(c => c.AppId == budget.AppId && c.Scope == budget.Scope && c.Period == budget.Period && c.PeriodStart == start);
+        var holds = db.BudgetHolds.AsNoTracking()
+            .Where(h => h.AppId == budget.AppId && h.ReapedAt == null);
+        holds = budget.Period == BudgetPeriod.Daily ? holds.Where(h => h.Day == start) : holds.Where(h => h.Month == start);
+
+        var single = budget.Scope == BudgetScope.App || budget.Subject is not null;
+        var named = budget.Subject ?? "";
+        if (single)
         {
-            var periodStart = budget.Period.StartOn(now);
-            if (budget.Scope == BudgetScope.App || budget.Subject is not null)
+            counters = counters.Where(c => c.Subject == named);
+            holds = budget.Scope switch
             {
-                var key = new SpendKey(budget.AppId, budget.Scope, budget.Subject ?? "", budget.Period, periodStart);
-                var balance = _balances.GetValueOrDefault(key) ?? new Balance();
-                return [new SubjectSpend(key.Subject, balance.Spent, balance.Reserved)];
-            }
-
-            var overridden = _budgets[budget.AppId]
-                .Where(b => b.Scope == budget.Scope && b.Period == budget.Period && b.Subject is not null)
-                .Select(b => b.Subject)
-                .ToHashSet();
-
-            return [.. _balances
-                .Where(x => x.Key.AppId == budget.AppId && x.Key.Scope == budget.Scope && x.Key.Period == budget.Period
-                    && x.Key.PeriodStart == periodStart && !overridden.Contains(x.Key.Subject))
-                .Select(x => new SubjectSpend(x.Key.Subject, x.Value.Spent, x.Value.Reserved))
-                .OrderByDescending(x => x.SpentUsd)];
+                BudgetScope.User => holds.Where(h => h.UserId == named),
+                BudgetScope.Feature => holds.Where(h => h.Feature == named),
+                _ => holds,
+            };
         }
+
+        var spent = await counters.ToDictionaryAsync(c => c.Subject, c => c.SpentUsd, cancellationToken);
+        var grouped = budget.Scope switch
+        {
+            BudgetScope.User => holds.GroupBy(h => h.UserId),
+            BudgetScope.Feature => holds.GroupBy(h => h.Feature),
+            _ => holds.GroupBy(h => ""),
+        };
+        var reserved = await grouped
+            .Select(g => new { Subject = g.Key, Amount = g.Sum(h => h.AmountUsd) })
+            .ToDictionaryAsync(x => x.Subject, x => x.Amount, cancellationToken);
+
+        if (single)
+        {
+            return [new SubjectSpend(named, spent.GetValueOrDefault(named), reserved.GetValueOrDefault(named))];
+        }
+
+        // Subjects that have a budget of their own are listed under that one.
+        var overridden = await db.Budgets.AsNoTracking()
+            .Where(b => b.AppId == budget.AppId && b.Scope == budget.Scope && b.Period == budget.Period && b.Subject != null)
+            .Select(b => b.Subject!)
+            .ToListAsync(cancellationToken);
+
+        return [.. spent.Keys.Union(reserved.Keys)
+            .Except(overridden)
+            .Select(subject => new SubjectSpend(subject, spent.GetValueOrDefault(subject), reserved.GetValueOrDefault(subject)))
+            .OrderByDescending(s => s.SpentUsd)
+            .ThenBy(s => s.Subject, StringComparer.Ordinal)];
+    }
+
+    /// <summary>Adds settled spend to the counters of every scope and period, inside the caller's transaction.</summary>
+    public static async Task AddSpendAsync(NpgsqlConnection connection, NpgsqlTransaction? transaction, IEnumerable<SpendDelta> deltas, CancellationToken cancellationToken)
+    {
+        var rows = deltas
+            .SelectMany(d => CounterOrder.Select(k => (
+                d.Owner.AppId, Scope: k.Scope.ToString(), Subject: d.Owner.SubjectFor(k.Scope), Period: k.Period.ToString(),
+                Start: k.Period == BudgetPeriod.Daily ? d.Day : d.Month, d.AmountUsd)))
+            .GroupBy(r => (r.AppId, r.Scope, r.Subject, r.Period, r.Start))
+            .Select(g => (g.Key, Amount: g.Sum(r => r.AmountUsd)))
+            .Where(r => r.Amount != 0)
+            .OrderBy(r => r.Key.AppId)
+            .ThenBy(r => r.Key.Scope, StringComparer.Ordinal)
+            .ThenBy(r => r.Key.Period, StringComparer.Ordinal)
+            .ThenBy(r => r.Key.Subject, StringComparer.Ordinal)
+            .ThenBy(r => r.Key.Start)
+            .ToList();
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO spend_counters (app_id, scope, subject, period, period_start, spent_usd)
+            SELECT k.app_id, k.scope, k.subject, k.period, k.period_start, k.amount
+            FROM unnest($1, $2, $3, $4, $5, $6) WITH ORDINALITY AS k(app_id, scope, subject, period, period_start, amount, n)
+            ORDER BY k.n
+            ON CONFLICT (app_id, scope, subject, period, period_start)
+            DO UPDATE SET spent_usd = spend_counters.spent_usd + excluded.spent_usd
+            """,
+            connection,
+            transaction);
+        command.Parameters.Add(new() { Value = rows.ConvertAll(r => r.Key.AppId).ToArray() });
+        command.Parameters.Add(new() { Value = rows.ConvertAll(r => r.Key.Scope).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
+        command.Parameters.Add(new() { Value = rows.ConvertAll(r => r.Key.Subject).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
+        command.Parameters.Add(new() { Value = rows.ConvertAll(r => r.Key.Period).ToArray(), NpgsqlDbType = NpgsqlDbType.Array | NpgsqlDbType.Text });
+        command.Parameters.Add(new() { Value = rows.ConvertAll(r => r.Key.Start).ToArray() });
+        command.Parameters.Add(new() { Value = rows.ConvertAll(r => r.Amount).ToArray() });
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Removes the holds of the given requests and returns them by id, with whether they were reaped, so the caller can
+    /// add the right amount: the whole charge, or only its difference from an estimate that was charged already.
+    /// </summary>
+    public static async Task<Dictionary<Guid, (decimal AmountUsd, bool Reaped)>> ReleaseHoldsAsync(
+        NpgsqlConnection connection, NpgsqlTransaction? transaction, Guid[] ids, CancellationToken cancellationToken)
+    {
+        var released = new Dictionary<Guid, (decimal, bool)>();
+        if (ids.Length == 0)
+        {
+            return released;
+        }
+
+        await using var command = new NpgsqlCommand(
+            "DELETE FROM budget_holds WHERE id = ANY($1) RETURNING id, amount_usd, reaped_at IS NOT NULL", connection, transaction);
+        command.Parameters.Add(new() { Value = ids });
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            released[reader.GetGuid(0)] = (reader.GetDecimal(1), reader.GetBoolean(2));
+        }
+
+        return released;
+    }
+
+    /// <summary>
+    /// Charges the holds of instances that stopped reporting, and of requests older than <see cref="MaxHoldAge"/>, at
+    /// their estimate, as a crashed request whose record was lost would have been charged. Run by the leader.
+    /// </summary>
+    public async Task ReapAsync(TimeSpan instanceTimeout, CancellationToken cancellationToken)
+    {
+        await using var connection = await database.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var reaped = new List<SpendDelta>();
+        await using (var command = new NpgsqlCommand(
+            """
+            UPDATE budget_holds h SET reaped_at = now()
+            WHERE h.reaped_at IS NULL
+              AND (h.created_at < now() - $2
+                   OR NOT EXISTS (SELECT 1 FROM gateway_instances i WHERE i.id = h.instance_id AND i.seen_at > now() - $1))
+            RETURNING app_id, user_id, feature, day, month, amount_usd
+            """,
+            connection,
+            transaction))
+        {
+            command.Parameters.Add(new() { Value = instanceTimeout });
+            command.Parameters.Add(new() { Value = MaxHoldAge });
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var owner = new SpendOwner(reader.GetGuid(0), reader.GetString(1), reader.GetString(2));
+                reaped.Add(new SpendDelta(owner, reader.GetFieldValue<DateOnly>(3), reader.GetFieldValue<DateOnly>(4), reader.GetDecimal(5)));
+            }
+        }
+
+        await AddSpendAsync(connection, transaction, reaped, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        if (reaped.Count > 0)
+        {
+            logger.LogWarning("{Count} reservations of requests that never settled were charged at their estimate", reaped.Count);
+        }
+    }
+
+    /// <summary>Deletes what no budget or report needs any more: old counters, reaped holds and instances long gone.</summary>
+    public async Task PruneAsync(CancellationToken cancellationToken)
+    {
+        await using var batch = database.CreateBatch();
+        batch.BatchCommands.Add(new(
+            """
+            DELETE FROM spend_counters
+            WHERE (period = 'Daily' AND period_start < (now() AT TIME ZONE 'UTC')::date - 7)
+               OR (period = 'Monthly' AND period_start < (date_trunc('month', now() AT TIME ZONE 'UTC') - interval '3 months')::date)
+            """));
+        batch.BatchCommands.Add(new("DELETE FROM budget_holds WHERE reaped_at < now() - interval '7 days'"));
+        batch.BatchCommands.Add(new("DELETE FROM gateway_instances WHERE seen_at < now() - interval '1 day'"));
+        await batch.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>For each scope and period, the budget naming the subject wins over the one for everybody.</summary>
@@ -133,78 +323,6 @@ public sealed class BudgetLedger
         .GroupBy(b => (b.Scope, b.Period))
         .Select(g => g.FirstOrDefault(b => b.Subject is not null) ?? g.First());
 
-    private IEnumerable<Balance> BalancesFor(SpendOwner owner, DateTimeOffset at) =>
-        from scope in Scopes
-        from period in Periods
-        select BalanceOf(new SpendKey(owner.AppId, scope, owner.SubjectFor(scope), period, period.StartOn(at)));
-
-    private Balance BalanceOf(SpendKey key)
-    {
-        if (!_balances.TryGetValue(key, out var balance))
-        {
-            _balances[key] = balance = new Balance();
-        }
-
-        return balance;
-    }
-
-    private void PruneEndedPeriods(DateTimeOffset now)
-    {
-        var today = BudgetPeriod.Daily.StartOn(now);
-        if (_lastPruned == today)
-        {
-            return;
-        }
-
-        // Requests still running across midnight hold their Balance objects directly, so settling stays safe.
-        foreach (var key in _balances.Keys.Where(k => k.PeriodStart < k.Period.StartOn(now)).ToList())
-        {
-            _balances.Remove(key);
-        }
-
-        _lastPruned = today;
-    }
-
-    /// <summary>The estimate held for a running request, against every balance it will count towards.</summary>
-    public sealed class Reservation
-    {
-        private readonly BudgetLedger _ledger;
-        private readonly Balance[] _balances;
-        private bool _settled;
-
-        internal Reservation(BudgetLedger ledger, Balance[] balances, decimal estimateUsd)
-        {
-            (_ledger, _balances, EstimateUsd) = (ledger, balances, estimateUsd);
-        }
-
-        public decimal EstimateUsd { get; }
-
-        /// <summary>Swaps the estimate for the final charge. Only the first call has an effect.</summary>
-        public void Settle(decimal chargeUsd)
-        {
-            lock (_ledger._lock)
-            {
-                if (_settled)
-                {
-                    return;
-                }
-
-                _settled = true;
-                foreach (var balance in _balances)
-                {
-                    balance.Reserved -= EstimateUsd;
-                    balance.Spent += chargeUsd;
-                }
-            }
-        }
-    }
-
-    internal sealed class Balance
-    {
-        public decimal Spent { get; set; }
-
-        public decimal Reserved { get; set; }
-    }
-
-    private readonly record struct SpendKey(Guid AppId, BudgetScope Scope, string Subject, BudgetPeriod Period, DateOnly PeriodStart);
+    /// <summary>The estimate held for a running request. Its id is the request's, so the usage record can settle it too.</summary>
+    public sealed record Reservation(Guid HoldId, decimal EstimateUsd);
 }

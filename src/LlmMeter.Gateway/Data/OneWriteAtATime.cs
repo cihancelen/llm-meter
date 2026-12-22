@@ -1,9 +1,10 @@
 namespace LlmMeter.Gateway.Data;
 
 /// <summary>
-/// Lets admin changes run one after the other. Each of them checks for conflicts, saves, and then reloads
-/// the copy in memory. If two overlapped, the older copy could win, and a key that was just revoked would
-/// keep working. A lock in the process is enough because there is only one instance.
+/// Lets admin changes on this instance run one after the other. Each of them checks for conflicts, saves, and then
+/// reloads the copy in memory. If two overlapped, the older copy could win, and a key that was just revoked would
+/// keep working. Across instances, the unique indexes catch conflicts, and every change raises the config version,
+/// which makes all instances reload at their next tick, whatever order the reloads happened in.
 /// </summary>
 public sealed class OneWriteAtATime : IEndpointFilter, IDisposable
 {

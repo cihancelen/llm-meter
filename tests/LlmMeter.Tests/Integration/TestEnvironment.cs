@@ -24,9 +24,10 @@ public sealed class TestEnvironment : IAsyncLifetime
     public GatewayHost StartGateway(string? database = null, Action<IWebHostBuilder>? configure = null)
     {
         database ??= $"test_{Guid.NewGuid():N}";
-        var connectionString = $"{_postgres.GetConnectionString()};Database={database}";
-        return new GatewayHost(database, connectionString, MockClient.BaseAddress!, configure);
+        return new GatewayHost(database, ConnectionString(database), MockClient.BaseAddress!, configure);
     }
+
+    public string ConnectionString(string database) => $"{_postgres.GetConnectionString()};Database={database}";
 
     public Task DropDatabaseAsync(string database) =>
         _postgres.ExecAsync(["psql", "-U", PostgreSqlBuilder.DefaultUsername, "-c", $"DROP DATABASE {database} WITH (FORCE)"]);

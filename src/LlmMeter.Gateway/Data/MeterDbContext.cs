@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using LlmMeter.Gateway.Alerts;
 using LlmMeter.Gateway.Apps;
 using LlmMeter.Gateway.Budgets;
+using LlmMeter.Gateway.Cluster;
 using LlmMeter.Gateway.Pricing;
 using LlmMeter.Gateway.Usage;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +24,16 @@ public sealed class MeterDbContext(DbContextOptions<MeterDbContext> options) : D
     public DbSet<UsageRecord> UsageRecords => Set<UsageRecord>();
 
     public DbSet<BudgetAlert> BudgetAlerts => Set<BudgetAlert>();
+
+    public DbSet<SpendCounter> SpendCounters => Set<SpendCounter>();
+
+    public DbSet<BudgetHold> BudgetHolds => Set<BudgetHold>();
+
+    public DbSet<GatewayInstance> GatewayInstances => Set<GatewayInstance>();
+
+    public DbSet<ClusterLease> ClusterLeases => Set<ClusterLease>();
+
+    public DbSet<ConfigVersion> ConfigVersions => Set<ConfigVersion>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -62,6 +73,34 @@ public sealed class MeterDbContext(DbContextOptions<MeterDbContext> options) : D
             alert.Property(a => a.Subject).HasMaxLength(Attribution.MaxLength);
             alert.HasOne<Budget>().WithMany().HasForeignKey(a => a.BudgetId).OnDelete(DeleteBehavior.Cascade);
             alert.HasIndex(a => new { a.BudgetId, a.Subject, a.PeriodStart, a.ThresholdPercent }).IsUnique();
+        });
+
+        modelBuilder.Entity<SpendCounter>(counter =>
+        {
+            counter.HasKey(c => new { c.AppId, c.Scope, c.Subject, c.Period, c.PeriodStart });
+            counter.Property(c => c.Subject).HasMaxLength(Attribution.MaxLength);
+        });
+
+        modelBuilder.Entity<BudgetHold>(hold =>
+        {
+            hold.Property(h => h.Id).ValueGeneratedNever();
+            hold.Property(h => h.UserId).HasMaxLength(Attribution.MaxLength);
+            hold.Property(h => h.Feature).HasMaxLength(Attribution.MaxLength);
+            hold.HasIndex(h => h.AppId);
+        });
+
+        modelBuilder.Entity<GatewayInstance>(instance => instance.Property(i => i.Id).ValueGeneratedNever());
+
+        modelBuilder.Entity<ClusterLease>(lease =>
+        {
+            lease.HasKey(l => l.Name);
+            lease.Property(l => l.Name).HasMaxLength(32);
+        });
+
+        modelBuilder.Entity<ConfigVersion>(version =>
+        {
+            version.Property(v => v.Id).ValueGeneratedNever();
+            version.HasData(new ConfigVersion { Id = 1, Version = 0 });
         });
 
         modelBuilder.Entity<UsageRecord>(record =>

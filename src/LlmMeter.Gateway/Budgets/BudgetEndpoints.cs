@@ -28,31 +28,17 @@ public static class BudgetEndpoints
         budgets.MapDelete("/{id:guid}", DeleteAsync);
     }
 
-    public static async Task ReloadBudgetsAsync(this BudgetLedger ledger, MeterDbContext db, CancellationToken cancellationToken) =>
-        ledger.SetBudgets(await db.Budgets.AsNoTracking().ToListAsync(cancellationToken));
-
-    /// <summary>Restores this month's spend after a restart.</summary>
-    public static async Task LoadSpendAsync(this BudgetLedger ledger, MeterDbContext db, DateTimeOffset now, CancellationToken cancellationToken)
-    {
-        var monthStart = new DateTimeOffset(BudgetPeriod.Monthly.StartOn(now), TimeOnly.MinValue, TimeSpan.Zero);
-        var totals = await db.UsageRecords
-            .Where(r => r.StartedAt >= monthStart && r.BudgetChargeUsd > 0)
-            .GroupBy(r => new { r.AppId, r.UserId, r.Feature, Day = r.StartedAt.Date })
-            .Select(g => new { g.Key, Total = g.Sum(r => r.BudgetChargeUsd) })
-            .ToListAsync(cancellationToken);
-
-        foreach (var total in totals)
-        {
-            var owner = new SpendOwner(total.Key.AppId, total.Key.UserId ?? "", total.Key.Feature ?? "");
-            ledger.AddSpend(owner, new DateTimeOffset(total.Key.Day, TimeSpan.Zero), total.Total);
-        }
-    }
-
     private static async Task<IReadOnlyList<BudgetStatusResponse>> ListAsync(
-        MeterDbContext db, BudgetLedger ledger, TimeProvider clock, CancellationToken cancellationToken)
+        MeterDbContext db, TimeProvider clock, CancellationToken cancellationToken)
     {
         var budgets = await db.Budgets.AsNoTracking().OrderBy(b => b.Id).ToListAsync(cancellationToken);
-        return budgets.ConvertAll(b => ToStatus(b, ledger, clock));
+        var statuses = new List<BudgetStatusResponse>(budgets.Count);
+        foreach (var budget in budgets)
+        {
+            statuses.Add(await ToStatusAsync(budget, db, clock, cancellationToken));
+        }
+
+        return statuses;
     }
 
     private static async Task<Results<Ok<BudgetStatusResponse>, ValidationProblem>> CreateAsync(
@@ -91,8 +77,8 @@ public static class BudgetEndpoints
         };
         db.Budgets.Add(budget);
         await db.SaveChangesAsync(cancellationToken);
-        await ledger.ReloadBudgetsAsync(db, cancellationToken);
-        return TypedResults.Ok(ToStatus(budget, ledger, clock));
+        await ledger.ReloadBudgetsAsync(cancellationToken);
+        return TypedResults.Ok(await ToStatusAsync(budget, db, clock, cancellationToken));
     }
 
     private static async Task<Results<Ok<BudgetStatusResponse>, NotFound, ValidationProblem>> UpdateAsync(
@@ -110,8 +96,8 @@ public static class BudgetEndpoints
 
         budget.LimitUsd = request.LimitUsd;
         await db.SaveChangesAsync(cancellationToken);
-        await ledger.ReloadBudgetsAsync(db, cancellationToken);
-        return TypedResults.Ok(ToStatus(budget, ledger, clock));
+        await ledger.ReloadBudgetsAsync(cancellationToken);
+        return TypedResults.Ok(await ToStatusAsync(budget, db, clock, cancellationToken));
     }
 
     private static async Task<Results<NoContent, NotFound>> DeleteAsync(
@@ -122,7 +108,7 @@ public static class BudgetEndpoints
             return TypedResults.NotFound();
         }
 
-        await ledger.ReloadBudgetsAsync(db, cancellationToken);
+        await ledger.ReloadBudgetsAsync(cancellationToken);
         return TypedResults.NoContent();
     }
 
@@ -133,10 +119,10 @@ public static class BudgetEndpoints
     private static ValidationProblem Problem(string field, string message) =>
         TypedResults.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 
-    private static BudgetStatusResponse ToStatus(Budget budget, BudgetLedger ledger, TimeProvider clock)
+    private static async Task<BudgetStatusResponse> ToStatusAsync(Budget budget, MeterDbContext db, TimeProvider clock, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
-        var spend = ledger.SpendUnder(budget, now);
+        var spend = await BudgetLedger.SpendUnderAsync(db, budget, now, cancellationToken);
         return new BudgetStatusResponse(
             budget.Id, budget.AppId, budget.Scope, budget.Subject, budget.Period, budget.LimitUsd, budget.Period.ResetsAt(now),
             spend.Count(s => s.SpentUsd >= budget.LimitUsd), [.. spend.Take(TopSpenderCount)]);
