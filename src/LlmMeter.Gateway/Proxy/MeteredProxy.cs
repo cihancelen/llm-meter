@@ -290,8 +290,8 @@ public sealed class MeteredProxy(
     }
 
     /// <param name="responseComplete">
-    /// The handler wrote everything it will write, so the response can be ended before the settlement's round trip to
-    /// the database, and the client does not wait for it.
+    /// The handler wrote everything it will write, so the response can be ended before a settlement's round trip to the
+    /// database, and the client does not wait for it.
     /// </param>
     private async Task FinishAsync(HttpContext context, Exchange exchange, BudgetLedger.Reservation? reservation, bool responseComplete)
     {
@@ -306,8 +306,10 @@ public sealed class MeteredProxy(
 
         // With no known cost the reserved estimate stands, so broken requests still count against budgets.
         var charge = quote.CostUsd ?? reservation?.EstimateUsd ?? 0m;
-        var settlement = SpendSettlement.Always;
-        if (reservation is not null)
+        // A hold that covers the charge already keeps the budget on the safe side, so the usage record can settle it in
+        // its batch. Only a charge above the estimate is settled at once, so that the next request sees it.
+        var settlement = reservation is null ? SpendSettlement.Always : SpendSettlement.IfHeld;
+        if (reservation is not null && charge > reservation.EstimateUsd)
         {
             if (responseComplete && !context.RequestAborted.IsCancellationRequested)
             {
@@ -321,7 +323,10 @@ public sealed class MeteredProxy(
                 }
             }
 
-            settlement = await ledger.TrySettleAsync(reservation, charge) ? SpendSettlement.Done : SpendSettlement.IfHeld;
+            if (await ledger.TrySettleAsync(reservation, charge))
+            {
+                settlement = SpendSettlement.Done;
+            }
         }
 
         var tokens = usage?.Total;

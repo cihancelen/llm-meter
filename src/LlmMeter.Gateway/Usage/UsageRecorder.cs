@@ -15,8 +15,9 @@ public enum SpendSettlement
     Done,
 
     /// <summary>
-    /// The request had a hold and could not confirm that it was settled. The record settles it if it is still there,
-    /// so a settlement whose answer got lost is not counted twice.
+    /// The request had a hold and did not settle it, because the hold covered the charge or because the database did
+    /// not confirm the settlement. The record settles it if it is still there, so a settlement whose answer got lost is
+    /// not counted twice.
     /// </summary>
     IfHeld,
 

@@ -45,14 +45,16 @@ public readonly record struct SpendDelta(SpendOwner Owner, DateOnly Day, DateOnl
 /// <remarks>
 /// The price of a request is only known once it ends, so checking recorded spend alone would let any number of
 /// parallel requests through. Each admitted request therefore holds an estimate, and the check and the hold happen in
-/// one database function that locks the counter of every budget that applies (<c>meter_reserve</c> in the
+/// one database function that locks the balance of every budget that applies (<c>meter_reserve</c> in the
 /// <c>SeveralInstances</c> migration). Requests on all instances queue on that lock, so the guarantee is the same as
 /// with one process: a request is admitted while spent + reserved is below the limit, which means the last one
 /// admitted can still cross it, by that request plus whatever the estimates got wrong.
 ///
-/// The real cost replaces the hold right after the response (<see cref="TrySettleAsync"/>), or, if that fails, when
-/// the usage record is written. Holds of an instance that stops reporting are charged at their estimate by the leader
-/// (<see cref="ReapAsync"/>), so a crash cannot make spend disappear.
+/// The real cost replaces the hold when the usage record is written, in the same transaction and in batches. Until then
+/// the hold counts, which is on the safe side as long as it covers the cost. A request that cost more than its hold
+/// settles at once instead (<see cref="TrySettleAsync"/>), so that the next request sees it. Holds of an instance that
+/// stops reporting are charged at their estimate by the leader (<see cref="ReapAsync"/>), so a crash cannot make spend
+/// disappear.
 ///
 /// The budgets themselves are also kept in memory, for one purpose: if Postgres cannot be reached, requests that no
 /// budget applies to still go through, and the others are refused.

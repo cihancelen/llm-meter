@@ -127,7 +127,7 @@ namespace LlmMeter.Gateway.Data.Migrations
                     v_reserved numeric;
                 BEGIN
                     -- For each scope and period, the budget naming the subject wins over the one for everybody. The
-                    -- order by scope and period is also the order in which the counters are locked.
+                    -- order by scope and period is also the order in which the balances are locked.
                     FOR b IN
                         SELECT DISTINCT ON (x.scope, x.period) x.id, x.scope, x.subject, x.period, x.limit_usd
                         FROM budgets x
@@ -138,21 +138,24 @@ namespace LlmMeter.Gateway.Data.Migrations
                         v_subject := CASE b.scope WHEN 'User' THEN p_user WHEN 'Feature' THEN p_feature ELSE '' END;
                         v_start := CASE b.period WHEN 'Daily' THEN p_day ELSE p_month END;
 
-                        INSERT INTO spend_counters (app_id, scope, subject, period, period_start, spent_usd)
-                        VALUES (p_app, b.scope, v_subject, b.period, v_start, 0)
-                        ON CONFLICT DO NOTHING;
-
                         -- Everyone who checks this balance, on any instance, waits here until the one before has
-                        -- committed its hold, so parallel requests cannot all slip past the limit.
-                        SELECT c.spent_usd INTO v_spent FROM spend_counters c
-                        WHERE c.app_id = p_app AND c.scope = b.scope AND c.subject = v_subject AND c.period = b.period AND c.period_start = v_start
-                        FOR UPDATE;
+                        -- committed its hold, so parallel requests cannot all slip past the limit. An advisory lock
+                        -- instead of a row lock writes nothing, and only those who reserve take it.
+                        PERFORM pg_advisory_xact_lock(hashtextextended(
+                            concat_ws('/', 'llm-meter-balance', p_app, b.scope, v_subject, b.period, v_start), 0));
 
-                        SELECT coalesce(sum(h.amount_usd), 0) INTO v_reserved FROM budget_holds h
-                        WHERE h.app_id = p_app AND h.reaped_at IS NULL
-                          AND (b.scope <> 'User' OR h.user_id = p_user)
-                          AND (b.scope <> 'Feature' OR h.feature = p_feature)
-                          AND (CASE b.period WHEN 'Daily' THEN h.day ELSE h.month END) = v_start;
+                        -- One statement sees one snapshot, so a settlement that turns a hold into spend in the meantime
+                        -- is seen either wholly or not at all.
+                        SELECT
+                            coalesce((SELECT c.spent_usd FROM spend_counters c
+                                      WHERE c.app_id = p_app AND c.scope = b.scope AND c.subject = v_subject
+                                        AND c.period = b.period AND c.period_start = v_start), 0),
+                            (SELECT coalesce(sum(h.amount_usd), 0) FROM budget_holds h
+                             WHERE h.app_id = p_app AND h.reaped_at IS NULL
+                               AND (b.scope <> 'User' OR h.user_id = p_user)
+                               AND (b.scope <> 'Feature' OR h.feature = p_feature)
+                               AND (CASE b.period WHEN 'Daily' THEN h.day ELSE h.month END) = v_start)
+                        INTO v_spent, v_reserved;
 
                         IF v_spent + v_reserved >= b.limit_usd THEN
                             RETURN QUERY SELECT b.id, b.scope::text, b.subject::text, b.period::text, b.limit_usd, v_spent, v_reserved;
