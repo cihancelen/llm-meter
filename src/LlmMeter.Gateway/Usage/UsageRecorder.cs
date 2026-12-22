@@ -37,7 +37,7 @@ public enum SpendSettlement
 /// A record and the spend it adds to budgets are written in one transaction, so a retry after a lost commit
 /// reply neither inserts the record twice nor counts its cost twice.
 /// </remarks>
-public sealed class UsageRecorder(IDbContextFactory<MeterDbContext> dbFactory, ILogger<UsageRecorder> logger) : BackgroundService
+public sealed class UsageRecorder(IDbContextFactory<MeterDbContext> dbFactory, BudgetLedger ledger, ILogger<UsageRecorder> logger) : BackgroundService
 {
     public const int MaxModelLength = 128;
     private const int MaxBatch = 200;
@@ -176,6 +176,7 @@ public sealed class UsageRecorder(IDbContextFactory<MeterDbContext> dbFactory, I
         await BudgetLedger.AddSpendAsync(connection, (NpgsqlTransaction)transaction.GetDbTransaction(), deltas, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        ledger.Forget(ids);
     }
 
     private async Task WriteOneByOneAsync(List<PendingRecord> batch)
@@ -197,6 +198,7 @@ public sealed class UsageRecorder(IDbContextFactory<MeterDbContext> dbFactory, I
     /// <summary>The last resort is the log: the records contain no secrets or content and can be re-imported.</summary>
     private void ReportLost(List<PendingRecord> records)
     {
+        ledger.Forget(records.Select(r => r.Record.Id));
         logger.LogCritical("{Count} usage records could not be saved", records.Count);
         foreach (var record in records)
         {

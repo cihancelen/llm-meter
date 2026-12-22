@@ -328,6 +328,10 @@ public sealed class MeteredProxy(
                 settlement = SpendSettlement.Done;
             }
         }
+        else if (reservation is not null)
+        {
+            ledger.MarkFinished(reservation, owner: new SpendOwner(exchange.App.Id, exchange.User ?? "", exchange.Feature ?? ""), exchange.StartedAt, charge);
+        }
 
         var tokens = usage?.Total;
         var reported = usage?.ReportedCostUsd;

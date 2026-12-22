@@ -56,6 +56,24 @@ public sealed class BudgetEnforcementTests(TestEnvironment environment) : IAsync
     }
 
     [Fact]
+    public async Task A_request_after_one_that_used_up_the_budget_is_told_so_at_once()
+    {
+        // $0.00012, below the request's own reservation (100 output tokens), so its hold is settled later, in a batch.
+        var app = await _gateway.CreateAppAsync();
+        await _gateway.CreateBudgetAsync(app.App.Id, BudgetScope.App, limit: 0.0001m);
+        var request = new LlmRequest(LlmRequest.Chat, app.Key) { Mock = { ["Usage"] = "input=10;output=10" } };
+        Assert.Equal(HttpStatusCode.OK, await SendAsync(_gateway, request));
+
+        using var refused = await _gateway.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.Equal("budget_exceeded", refused.Headers.GetValues("X-Meter-Error").Single());
+        Assert.Equal("false", refused.Headers.GetValues("x-should-retry").Single());
+        await _gateway.WaitForRecordAsync(refused);
+        Assert.Equal(2, (await _gateway.QueryAsync(q => q.Where(r => r.AppId == app.App.Id))).Count);
+    }
+
+    [Fact]
     public async Task Parallel_requests_overshoot_by_a_bounded_amount()
     {
         // Each request reserves 100 output tokens (its max_tokens) plus its prompt: a little over $0.002. The mock

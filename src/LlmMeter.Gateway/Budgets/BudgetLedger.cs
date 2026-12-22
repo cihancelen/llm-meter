@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
 using LlmMeter.Gateway.Cluster;
 using LlmMeter.Gateway.Data;
@@ -75,6 +76,7 @@ public sealed class BudgetLedger(NpgsqlDataSource database, IDbContextFactory<Me
         (BudgetScope.User, BudgetPeriod.Daily), (BudgetScope.User, BudgetPeriod.Monthly),
     ];
 
+    private readonly ConcurrentDictionary<Guid, FinishedHold> _finished = new();
     private volatile ILookup<Guid, Budget> _budgets = Array.Empty<Budget>().ToLookup(b => b.AppId);
 
     public IReadOnlyList<Budget> Budgets => [.. _budgets.SelectMany(g => g)];
@@ -86,6 +88,69 @@ public sealed class BudgetLedger(NpgsqlDataSource database, IDbContextFactory<Me
     }
 
     public async Task<ReserveResult> TryReserveAsync(SpendOwner owner, Guid requestId, DateTimeOffset now, decimal estimateUsd, CancellationToken cancellationToken)
+    {
+        var result = await ReserveOnceAsync(owner, requestId, now, estimateUsd, cancellationToken);
+
+        // "Requests are still running" must not be said because of requests that have finished and only wait for their
+        // batch. On this path alone, which is rare, this instance's finished requests are settled now, and the check is
+        // made once more in any case: a batch may have been committing during the first one.
+        if (result.Denial is { IsExhausted: false })
+        {
+            await SettleFinishedAsync(owner.AppId, cancellationToken);
+            result = await ReserveOnceAsync(owner, requestId, now, estimateUsd, cancellationToken);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Remembers a request that has finished while its hold, which covers the charge, waits for the usage record.
+    /// </summary>
+    public void MarkFinished(Reservation reservation, SpendOwner owner, DateTimeOffset startedAt, decimal chargeUsd) =>
+        _finished[reservation.HoldId] = new FinishedHold(owner, startedAt, chargeUsd);
+
+    /// <summary>Called once the usage records of these requests are written or given up, which settles or ends their holds.</summary>
+    public void Forget(IEnumerable<Guid> requestIds)
+    {
+        foreach (var id in requestIds)
+        {
+            _finished.TryRemove(id, out _);
+        }
+    }
+
+    /// <summary>
+    /// Settles the holds of an app's finished requests on this instance at once instead of in the next batch. A hold
+    /// that the usage record settled in the meantime is gone, and is not counted again.
+    /// </summary>
+    private async Task SettleFinishedAsync(Guid appId, CancellationToken cancellationToken)
+    {
+        var finished = _finished.Where(f => f.Value.Owner.AppId == appId).ToList();
+        if (finished.Count == 0)
+        {
+            return;
+        }
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(DatabaseTimeout);
+        try
+        {
+            await using var connection = await database.OpenConnectionAsync(timeout.Token);
+            await using var transaction = await connection.BeginTransactionAsync(timeout.Token);
+            var released = await ReleaseHoldsAsync(connection, transaction, [.. finished.Select(f => f.Key)], timeout.Token);
+            var deltas = finished
+                .Where(f => released.ContainsKey(f.Key))
+                .Select(f => SpendDelta.For(f.Value.Owner, f.Value.StartedAt, f.Value.ChargeUsd - (released[f.Key].Reaped ? released[f.Key].AmountUsd : 0m)));
+            await AddSpendAsync(connection, transaction, deltas, timeout.Token);
+            await transaction.CommitAsync(timeout.Token);
+            Forget(finished.Select(f => f.Key));
+        }
+        catch (Exception exception) when (exception is DbException or TimeoutException or ObjectDisposedException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            // The check below then answers as it can.
+        }
+    }
+
+    private async Task<ReserveResult> ReserveOnceAsync(SpendOwner owner, Guid requestId, DateTimeOffset now, decimal estimateUsd, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(DatabaseTimeout);
@@ -327,4 +392,6 @@ public sealed class BudgetLedger(NpgsqlDataSource database, IDbContextFactory<Me
 
     /// <summary>The estimate held for a running request. Its id is the request's, so the usage record can settle it too.</summary>
     public sealed record Reservation(Guid HoldId, decimal EstimateUsd);
+
+    private sealed record FinishedHold(SpendOwner Owner, DateTimeOffset StartedAt, decimal ChargeUsd);
 }
