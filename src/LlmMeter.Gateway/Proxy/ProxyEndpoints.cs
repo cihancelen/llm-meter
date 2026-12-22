@@ -1,5 +1,6 @@
 using System.Threading.RateLimiting;
 using LlmMeter.Gateway.Apps;
+using LlmMeter.Gateway.Cluster;
 using LlmMeter.Gateway.Security;
 using LlmMeter.Gateway.Vertex;
 using Microsoft.AspNetCore.Http.Features;
@@ -41,13 +42,23 @@ public static class ProxyEndpoints
 
         services.AddRateLimiter(limiter =>
         {
-            limiter.AddPolicy(RateLimitPolicy, context => RateLimitPartition.GetFixedWindowLimiter(
-                context.Features.GetRequiredFeature<AppIdentity>().Id,
-                _ => new FixedWindowRateLimiterOptions
-                {
-                    Window = TimeSpan.FromMinutes(1),
-                    PermitLimit = context.RequestServices.GetRequiredService<IOptions<ProxyOptions>>().Value.RequestsPerMinutePerApp,
-                }));
+            // Counting every request in the database would cost a round trip and a contended row per request, so each
+            // instance allows its share of the limit: with N instances that report, ceil(limit / N). Together they
+            // admit at most N - 1 more than the limit, and less when the load balancer spreads an app unevenly. A
+            // change in N starts a new window on each instance.
+            limiter.AddPolicy(RateLimitPolicy, context =>
+            {
+                var limit = context.RequestServices.GetRequiredService<IOptions<ProxyOptions>>().Value.RequestsPerMinutePerApp;
+                var instances = context.RequestServices.GetRequiredService<ClusterState>().LiveInstances;
+                var share = (limit + instances - 1) / instances;
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    (context.Features.GetRequiredFeature<AppIdentity>().Id, share),
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        Window = TimeSpan.FromMinutes(1),
+                        PermitLimit = share,
+                    });
+            });
             limiter.OnRejected = async (rejected, _) =>
             {
                 rejected.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter);

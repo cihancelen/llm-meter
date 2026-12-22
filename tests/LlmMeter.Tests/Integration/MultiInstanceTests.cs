@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using LlmMeter.Gateway.Alerts;
+using LlmMeter.Gateway.Apps;
 using LlmMeter.Gateway.Budgets;
 using LlmMeter.Gateway.Cluster;
 using LlmMeter.Gateway.Data;
@@ -137,6 +138,28 @@ public sealed class MultiInstanceTests(TestEnvironment environment) : IAsyncLife
 
         // At once, not after a sync: the reservation reads the budgets from the database.
         Assert.Equal(HttpStatusCode.TooManyRequests, await SendAsync(_b, request));
+    }
+
+    [Fact]
+    public async Task The_rate_limit_is_shared_out_between_the_instances()
+    {
+        await _a.DisposeAsync();
+        await _b.DisposeAsync();
+        _a = Start(b => b.UseSetting("Proxy:RequestsPerMinutePerApp", "10"));
+        _b = Start(b => b.UseSetting("Proxy:RequestsPerMinutePerApp", "10"));
+        var app = await _a.CreateAppAsync();
+        var request = new LlmRequest(LlmRequest.Chat, app.Key);
+        await WaitUntilAsync(() => State(_a).LiveInstances == 2 && State(_b).LiveInstances == 2 && _b.Services.GetRequiredService<AppDirectory>().FindByKey(app.Key) is not null);
+
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 20; i++)
+        {
+            statuses.Add(await SendAsync(i % 2 == 0 ? _a : _b, request));
+        }
+
+        // Five on each instance: the limit, not twice the limit.
+        Assert.Equal(10, statuses.Count(s => s == HttpStatusCode.OK));
+        Assert.Equal(10, statuses.Count(s => s == HttpStatusCode.TooManyRequests));
     }
 
     [Fact]
