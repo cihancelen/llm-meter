@@ -33,6 +33,7 @@ You need the .NET 10 SDK, Node 22 with pnpm 10, and Docker. Python 3.13 or later
 
 ```bash
 scripts/dev.sh --demo          # Postgres, mock provider, gateway, dashboard and demo traffic
+scripts/cluster.sh             # two gateways behind a load balancer
 dotnet test                    # unit and integration tests; Testcontainers starts its own Postgres
 pnpm --dir dashboard test
 ```
@@ -47,7 +48,8 @@ provider, and none may: the mock in `src/LlmMeter.MockUpstream` follows the prov
 | `src/LlmMeter.Gateway/Proxy` | Forwarding, budget reservation, the copy loop (`MeteredProxy.cs`) |
 | `src/LlmMeter.Gateway/Usage` | One usage reader per API format, fed the same bytes the client gets |
 | `src/LlmMeter.Gateway/Pricing` | `pricing.json` and the arithmetic (`PriceBook.cs`) |
-| `src/LlmMeter.Gateway/Budgets`, `Alerts` | The in-memory ledger, budget endpoints, webhook alerts |
+| `src/LlmMeter.Gateway/Budgets`, `Alerts` | The ledger in Postgres, budget endpoints, webhook alerts |
+| `src/LlmMeter.Gateway/Cluster` | Instances reporting to each other, the leader lease, reloading changes |
 | `src/LlmMeter.Gateway/Reports` | Dashboard API and CSV export |
 | `src/LlmMeter.MockUpstream` | A fake provider that answers like the real ones, and misbehaves on request |
 | `src/LlmMeter.DemoTraffic` | Invented traffic for the dashboard |

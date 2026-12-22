@@ -78,7 +78,9 @@ export Proxy__Google__Project='my-project'
 cd out && dotnet LlmMeter.Gateway.dll
 ```
 
-Outside Development, the gateway refuses to start without an admin key or with the public development key. `/healthz` tells you that the process is alive, and `/readyz` that it also reaches Postgres.
+Outside Development, the gateway refuses to start without an admin key or with the public development key. `/healthz` tells you that the process is alive, and `/readyz` that it also reaches Postgres. Without Postgres, requests that a budget applies to are refused with `503 budget_unavailable`, and the others still go through.
+
+You can run several instances against one database behind a load balancer. [docs/several-instances.md](docs/several-instances.md) says what then holds exactly, what is approximate and by how much, and what stays per instance.
 
 Put it behind HTTPS, because gateway keys and the admin key travel in headers. The Compose file publishes the gateway on 127.0.0.1 only; if you run the image yourself, do not publish port 8080 on a public interface without a reverse proxy in front. The gateway applies database migrations when it starts.
 
@@ -135,7 +137,7 @@ Some details of Google's JavaScript SDK matter here:
 |---|---|---|
 | `Proxy__Google__Project` | none | Google Cloud project for Gemini, which is off without one |
 | `Proxy__Google__Location` | global | `global`, `us`, `eu` or a region |
-| `Proxy__RequestsPerMinutePerApp` | 600 | Rate limit for each app |
+| `Proxy__RequestsPerMinutePerApp` | 600 | Rate limit for each app, shared out between the instances |
 | `Proxy__RejectUnpricedModels` | true, but false in Development | Refuse models that have no known price |
 | `Proxy__MaxReservedOutputTokens` | 2000 | Most output tokens a running request reserves in a budget, per model call for agent runs |
 | `Proxy__MaxReservedAgentSteps` | 10 | Most steps of a Perplexity Agent API run that its budget reservation counts |
@@ -144,11 +146,12 @@ Some details of Google's JavaScript SDK matter here:
 | `Alerts__Thresholds__0`, `__1`... | 80, 100 | Percentages of each budget's limit |
 | `Alerts__Secret` | none | Signs alert bodies with HMAC-SHA256 in `X-Meter-Signature: sha256=...` |
 | `Pricing__MaxAgeDays` | 60 | Warn at startup and in the dashboard when a provider's prices were checked longer ago. 0 turns it off |
+| `Cluster__SyncInterval`, `Cluster__InstanceTimeout` | 00:00:02, 00:00:15 | How often instances report to each other, and when one counts as gone; see [docs/several-instances.md](docs/several-instances.md) |
 | `Proxy__ShutdownDrain` | 00:05:00 | How long running responses may continue during shutdown. Long enough for a slow non-streaming completion, which has an unknown cost if it is cut off. The host waits 25 seconds more for the usage records, so give your orchestrator at least the sum (Compose: `stop_grace_period`) |
 
 ### Alerts and exports
 
-A budget alert is a JSON POST with a `text` field that chat tools such as Slack's incoming webhooks show as a message, and the details beside it (`appName`, `scope`, `subject`, `period`, `limitUsd`, `spentUsd`, `thresholdPercent`, `resetsAt`). Spend is checked every 30 seconds. If spend jumps past two thresholds at once, only the higher one is sent. An alert that fails three times is logged and not retried.
+A budget alert is a JSON POST with a `text` field that chat tools such as Slack's incoming webhooks show as a message, and the details beside it (`appName`, `scope`, `subject`, `period`, `limitUsd`, `spentUsd`, `thresholdPercent`, `resetsAt`). Spend is checked every 30 seconds, by one instance if you run several. If spend jumps past two thresholds at once, only the higher one is sent. An alert that fails three times is logged and not retried.
 
 **Export CSV** on the Requests page downloads every request that matches the filters, with tokens, cost and status. Unknown costs are empty, not zero, so a spreadsheet sum does not treat them as free.
 
@@ -175,7 +178,7 @@ It puts quality, cost and latency side by side, stops at a hard cost limit, and 
 
 **Missing numbers are never shown as zero.** If a response breaks off, its usage is estimated and marked as such. If a cost is unknown, because the model has no price or no usage came back, a banner on every page says how many requests are missing from the total.
 
-**Budgets.** Before a call, the gateway reserves its estimated cost, then replaces the reservation with the real cost. A request is admitted while spent plus reserved is below the limit.
+**Budgets.** Before a call, the gateway reserves its estimated cost, then replaces the reservation with the real cost. A request is admitted while spent plus reserved is below the limit. Spend and reservations live in Postgres and are checked in one database function, so the limit holds for all instances together.
 
 **Privacy.** Prompts and completions are never stored or logged. Provider keys come only from the configuration, and only hashes of gateway keys are stored.
 
@@ -193,7 +196,8 @@ OpenAI reports usage for streamed chat completions only if the request asks for 
 |---|---|
 | Forwarding a stream without buffering, and handling disconnects | [`MeteredProxy.cs`](src/LlmMeter.Gateway/Proxy/MeteredProxy.cs) |
 | Parsing server-sent events that are split anywhere, even inside a character | [`SseEventSplitter.cs`](src/LlmMeter.Gateway/Usage/SseEventSplitter.cs) and its [tests](tests/LlmMeter.Tests/Usage/SseEventSplitterTests.cs) |
-| Keeping a limit under concurrency with reservations and one lock | [`BudgetLedger.cs`](src/LlmMeter.Gateway/Budgets/BudgetLedger.cs) |
+| Keeping a limit under concurrency, across processes, with reservations and one lock in Postgres | [`BudgetLedger.cs`](src/LlmMeter.Gateway/Budgets/BudgetLedger.cs) and the [`SeveralInstances`](src/LlmMeter.Gateway/Data/Migrations/20261222140150_SeveralInstances.cs) migration |
+| Electing a leader with a lease that expires when its holder dies | [`ClusterService.cs`](src/LlmMeter.Gateway/Cluster/ClusterService.cs) |
 | A background queue with `Channel<T>` and `BackgroundService` that is emptied on shutdown | [`UsageRecorder.cs`](src/LlmMeter.Gateway/Usage/UsageRecorder.cs) |
 | Calculating money with `decimal` from a data file | [`PriceBook.cs`](src/LlmMeter.Gateway/Pricing/PriceBook.cs) |
 | Getting and renewing cloud credentials behind an interface that tests can replace | [`GoogleTokens.cs`](src/LlmMeter.Gateway/Vertex/GoogleTokens.cs) |
@@ -208,8 +212,9 @@ A good order for reading is `Program.cs`, then `MeteredProxy.cs`, then `BudgetLe
 ## Limitations
 
 - **Budgets can be exceeded a little.** The last request admitted may cost more than is left, and an estimate can be too low. With a limit of $0.01, a single $0.40 request still goes through, and the next one is stopped.
-- **Run one instance only.** Budgets and rate limits are kept in memory. Spend is rebuilt from Postgres after a restart.
-- **A crash loses queued records.** A normal shutdown writes them all if the database is reachable. A killed process does not.
+- **Several instances share budgets exactly, but not everything.** The rate limit is shared out by the number of instances, so it is approximate; a revoked key works on other instances for up to two seconds; and each instance keeps its own queue of usage records. See [docs/several-instances.md](docs/several-instances.md).
+- **Budgets need the database.** Every metered request makes one round trip to Postgres before it is forwarded, about 0.6 ms on one machine. Without Postgres, requests that a budget applies to are refused.
+- **A crash loses queued records.** A normal shutdown writes them all if the database is reachable. A killed process does not; the budgets then count those requests at their estimate.
 - **Models without a price escape budgets if you allow them.** They are refused by default outside Development, and listed as having no price where they are allowed.
 - **Estimates are rough.** They come from the size of the text, so hidden reasoning tokens of an interrupted response are missed.
 - **Some charges are not metered.** These are fees for OpenAI's hosted tools, surcharges for OpenAI's regional processing, and the storage of Gemini context caches. For Gemini, writes to a cache have their own price on some models from 12 January 2027, but the response does not report them. Negotiated discounts and Anthropic's priority tier are counted at list price.
@@ -225,7 +230,7 @@ A good order for reading is `Program.cs`, then `MeteredProxy.cs`, then `BudgetLe
 
 - **You need routing, fallbacks, caching or guardrails.** LLM Meter only forwards and meters. Use a full gateway.
 - **You need traces, prompt management or evaluations of production traffic.** Use an observability tool; it complements a meter.
-- **You run many instances or many tenants.** Budgets live in one process, and there is one admin key.
+- **You run many tenants.** There is one admin key for all of them.
 - **You use providers or endpoints it does not know.** Everything it cannot meter is refused.
 
 ## Alternatives
@@ -241,11 +246,10 @@ Checked in December 2026. All of these are larger projects; pick them when their
 | [OpenRouter](https://openrouter.ai) | Hosted marketplace: one API and key for hundreds of models | Credit limits per key | You want many models without running anything, and accept its fee and a third party in the data path |
 | [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) | Hosted gateway with fallbacks and bring-your-own-key | Team, project, key and member budgets | You already deploy on Vercel or use the AI SDK |
 
-What LLM Meter focuses on: budgets per end user and per feature, set by two headers (LiteLLM can do similar with end users and tags); a reservation before each call, so parallel requests cannot all slip past a limit; prices from a file with a source and a date, with unknown costs shown as unknown; no prompt storage; one .NET process and Postgres.
+What LLM Meter focuses on: budgets per end user and per feature, set by two headers (LiteLLM can do similar with end users and tags); a reservation before each call, so parallel requests cannot all slip past a limit; prices from a file with a source and a date, with unknown costs shown as unknown; no prompt storage; one or more .NET processes and Postgres, nothing else.
 
 ## Roadmap
 
-- Several gateway instances, with budgets in Redis
 - Falling back to another model or provider
 - Semantic cache
 - Alerts for unusual spending, beyond fixed thresholds
