@@ -5,6 +5,7 @@ using LlmMeter.Gateway.Alerts;
 using LlmMeter.Gateway.Budgets;
 using LlmMeter.Gateway.Cluster;
 using LlmMeter.Gateway.Data;
+using LlmMeter.Gateway.Security;
 using LlmMeter.Gateway.Usage;
 using LlmMeter.MockUpstream;
 using Microsoft.EntityFrameworkCore;
@@ -33,8 +34,9 @@ public sealed class MultiInstanceTests(TestEnvironment environment) : IAsyncLife
         await _b.DisposeAsync();
     }
 
-    private GatewayHost Start() => environment.StartGateway(_database, b =>
+    private GatewayHost Start(Action<IWebHostBuilder>? configure = null) => environment.StartGateway(_database, b =>
     {
+        configure?.Invoke(b);
         b.UseSetting("Cluster:SyncInterval", "00:00:00.200");
         b.UseSetting("Cluster:InstanceTimeout", "00:00:01");
         b.UseSetting("Alerts:WebhookUrl", new Uri(environment.MockClient.BaseAddress!, $"/mock/webhooks/{_hook}").ToString());
@@ -95,6 +97,21 @@ public sealed class MultiInstanceTests(TestEnvironment environment) : IAsyncLife
         var calls = (await environment.MockClient.GetFromJsonAsync<WebhookCall[]>($"/mock/webhooks/{_hook}"))!;
         var alert = JsonSerializer.Deserialize<BudgetAlertMessage>(Assert.Single(calls).Body, GatewayHost.Json)!;
         Assert.Equal((100, 0.12m), (alert.ThresholdPercent, alert.SpentUsd));
+    }
+
+    [Fact]
+    public async Task Wrong_admin_keys_on_both_instances_lock_the_address_out_on_both()
+    {
+        using var guesserA = _a.CreateClient();
+        using var guesserB = _b.CreateClient();
+        await Task.WhenAll(Enumerable.Range(0, AdminKeyThrottle.MaxFailedAttempts).Select(async i =>
+        {
+            using var wrong = new HttpRequestMessage(HttpMethod.Get, "/api/meta") { Headers = { { "Authorization", $"Bearer wrong-key-{i:00}-guessing" } } };
+            Assert.Equal(HttpStatusCode.Unauthorized, (await (i % 2 == 0 ? guesserA : guesserB).SendAsync(wrong)).StatusCode);
+        }));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await _a.Admin.GetAsync("/api/meta")).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await _b.Admin.GetAsync("/api/meta")).StatusCode);
     }
 
     [Fact]

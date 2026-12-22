@@ -5,6 +5,7 @@ using LlmMeter.Gateway.Apps;
 using LlmMeter.Gateway.Budgets;
 using LlmMeter.Gateway.Cluster;
 using LlmMeter.Gateway.Pricing;
+using LlmMeter.Gateway.Security;
 using LlmMeter.Gateway.Usage;
 using Microsoft.EntityFrameworkCore;
 
@@ -34,6 +35,8 @@ public sealed class MeterDbContext(DbContextOptions<MeterDbContext> options) : D
     public DbSet<ClusterLease> ClusterLeases => Set<ClusterLease>();
 
     public DbSet<ConfigVersion> ConfigVersions => Set<ConfigVersion>();
+
+    public DbSet<AdminKeyFailure> AdminKeyFailures => Set<AdminKeyFailure>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -101,6 +104,12 @@ public sealed class MeterDbContext(DbContextOptions<MeterDbContext> options) : D
         {
             version.Property(v => v.Id).ValueGeneratedNever();
             version.HasData(new ConfigVersion { Id = 1, Version = 0 });
+        });
+
+        modelBuilder.Entity<AdminKeyFailure>(failure =>
+        {
+            failure.HasKey(f => f.Address);
+            failure.Property(f => f.Address).HasMaxLength(64);
         });
 
         modelBuilder.Entity<UsageRecord>(record =>

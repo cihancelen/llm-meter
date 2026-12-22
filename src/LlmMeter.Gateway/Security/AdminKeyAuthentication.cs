@@ -40,31 +40,31 @@ public sealed class AdminKeyAuthentication(
         }
     }
 
-    protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+    protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         if (BearerToken.Read(Request) is not { } presented)
         {
-            return Task.FromResult(AuthenticateResult.NoResult());
+            return AuthenticateResult.NoResult();
         }
 
         var address = Context.Connection.RemoteIpAddress ?? System.Net.IPAddress.None;
-        if (throttle.IsLockedOut(address))
+        if (await throttle.IsLockedOutAsync(address, Context.RequestAborted))
         {
             Context.Items[LockedOutItem] = true;
-            return Task.FromResult(AuthenticateResult.Fail("Too many wrong admin keys from this address."));
+            return AuthenticateResult.Fail("Too many wrong admin keys from this address.");
         }
 
         // Comparing hashes gives FixedTimeEquals inputs of equal length, so not even the length leaks.
         var expected = ApiKeys.Hash(configuration[ConfigurationKey]!);
         if (!CryptographicOperations.FixedTimeEquals(expected, ApiKeys.Hash(presented)))
         {
-            throttle.RecordFailure(address);
+            await throttle.RecordFailureAsync(address, Context.RequestAborted);
             Logger.LogWarning("Wrong admin key from {Address}", address);
-            return Task.FromResult(AuthenticateResult.Fail("Wrong admin key."));
+            return AuthenticateResult.Fail("Wrong admin key.");
         }
 
         var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin")], SchemeName);
-        return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
+        return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName));
     }
 
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)

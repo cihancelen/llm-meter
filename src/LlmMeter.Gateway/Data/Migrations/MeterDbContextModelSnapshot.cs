@@ -324,6 +324,27 @@ namespace LlmMeter.Gateway.Data.Migrations
                     b.ToTable("gateway_instances", (string)null);
                 });
 
+            modelBuilder.Entity("LlmMeter.Gateway.Security.AdminKeyFailure", b =>
+                {
+                    b.Property<string>("Address")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("address");
+
+                    b.Property<int>("Failures")
+                        .HasColumnType("integer")
+                        .HasColumnName("failures");
+
+                    b.Property<DateTimeOffset>("WindowStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("window_started_at");
+
+                    b.HasKey("Address")
+                        .HasName("pk_admin_key_failures");
+
+                    b.ToTable("admin_key_failures", (string)null);
+                });
+
             modelBuilder.Entity("LlmMeter.Gateway.Usage.UsageRecord", b =>
                 {
                     b.Property<Guid>("Id")

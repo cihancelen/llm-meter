@@ -98,6 +98,8 @@ public sealed class ClusterService(
             if (clock.GetUtcNow() - _lastPruned > PruneInterval)
             {
                 await ledger.PruneAsync(cancellationToken);
+                await using var command = database.CreateCommand("DELETE FROM admin_key_failures WHERE window_started_at < now() - interval '1 day'");
+                await command.ExecuteNonQueryAsync(cancellationToken);
                 _lastPruned = clock.GetUtcNow();
             }
         }
