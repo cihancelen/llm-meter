@@ -1,5 +1,8 @@
+using System.Collections.Concurrent;
 using System.Net;
 using LlmMeter.Gateway.Security;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace LlmMeter.Tests.Integration;
 
@@ -41,6 +44,59 @@ public sealed class StartupTests(TestEnvironment environment)
         Assert.Equal(HttpStatusCode.OK, (await gateway.Client.GetAsync("/healthz")).StatusCode);
     }
 
+    [Fact]
+    public async Task The_first_start_on_a_new_database_logs_no_error()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var gateway = environment.StartGateway(configure: b => b.ConfigureServices(s => s.AddLogging(l => l.AddProvider(logs))));
+
+        Assert.Equal(HttpStatusCode.OK, (await gateway.Client.GetAsync("/readyz")).StatusCode);
+        Assert.Empty(logs.Entries.Where(e => e.Level >= LogLevel.Error).Select(e => $"{e.Category}: {e.Message}"));
+    }
+
+    [Fact]
+    public async Task Instances_that_start_together_on_a_new_database_all_start()
+    {
+        var database = $"test_{Guid.NewGuid():N}";
+        var gateways = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => environment.StartGateway(database))));
+        try
+        {
+            foreach (var gateway in gateways)
+            {
+                Assert.Equal(HttpStatusCode.OK, (await gateway.Client.GetAsync("/readyz")).StatusCode);
+            }
+        }
+        finally
+        {
+            foreach (var gateway in gateways)
+            {
+                await gateway.DisposeAsync();
+            }
+        }
+    }
+
     private static void Configure(IWebHostBuilder builder, string environmentName, string? key) =>
         builder.UseEnvironment(environmentName).UseSetting("Admin:Key", key);
+}
+
+internal sealed class CapturingLoggerProvider : ILoggerProvider
+{
+    public ConcurrentQueue<(string Category, LogLevel Level, string Message)> Entries { get; } = new();
+
+    public ILogger CreateLogger(string categoryName) => new Logger(this, categoryName);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class Logger(CapturingLoggerProvider provider, string category) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            provider.Entries.Enqueue((category, logLevel, formatter(state, exception)));
+    }
 }

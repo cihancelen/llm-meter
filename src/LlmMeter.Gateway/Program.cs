@@ -118,7 +118,7 @@ static async Task LoadStateAsync(IServiceProvider provider, CancellationToken ca
     var db = scope.ServiceProvider.GetRequiredService<MeterDbContext>();
     var ledger = provider.GetRequiredService<BudgetLedger>();
 
-    await db.Database.MigrateAsync(cancellationToken);
+    await DatabaseMigrator.MigrateAsync(db, provider.GetRequiredService<IConfiguration>().GetConnectionString("Postgres")!, cancellationToken);
     await provider.GetRequiredService<AppDirectory>().ReloadAsync(cancellationToken);
     await ledger.ReloadBudgetsAsync(db, cancellationToken);
     await ledger.LoadSpendAsync(db, provider.GetRequiredService<TimeProvider>().GetUtcNow(), cancellationToken);
