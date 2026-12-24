@@ -17,8 +17,20 @@ public sealed class ClusterOptions
     /// </summary>
     public TimeSpan InstanceTimeout { get; init; } = TimeSpan.FromSeconds(15);
 
+    /// <summary>
+    /// How long a request waits, once, before it is told that a budget is filled by requests still running, when
+    /// other instances are alive: a request that has just finished on one of them is settled within milliseconds,
+    /// and the answer after the wait is then the final one. Zero turns the wait off.
+    /// </summary>
+    public TimeSpan PeerSettleWait { get; init; } = TimeSpan.FromMilliseconds(25);
+
     public void Validate()
     {
+        if (PeerSettleWait < TimeSpan.Zero || PeerSettleWait > TimeSpan.FromSeconds(2))
+        {
+            throw new InvalidOperationException("Cluster:PeerSettleWait must be between zero and two seconds.");
+        }
+
         if (SyncInterval <= TimeSpan.Zero || InstanceTimeout < SyncInterval * 3)
         {
             throw new InvalidOperationException("Cluster:SyncInterval must be positive and Cluster:InstanceTimeout at least three times as long.");

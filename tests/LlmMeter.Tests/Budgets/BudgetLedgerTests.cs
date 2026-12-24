@@ -264,4 +264,38 @@ public sealed class BudgetLedgerTests(TestEnvironment environment) : IAsyncLifet
             await db.Database.ExecuteSqlRawAsync("ALTER FUNCTION meter_reserve_away RENAME TO meter_reserve");
         }
     }
+
+    [Theory]
+    [InlineData("00:00:02", true)]
+    [InlineData("00:00:00", false)]
+    public async Task A_request_that_just_finished_on_another_instance_is_waited_for_once(string wait, bool final)
+    {
+        await SetBudgetsAsync(Limit(1m));
+        await using var first = environment.StartGateway(_gateway.Database, b => b.UseSetting("Cluster:SyncInterval", "00:00:00.2"));
+        await using var second = environment.StartGateway(_gateway.Database, b => b
+            .UseSetting("Cluster:SyncInterval", "00:00:00.2").UseSetting("Cluster:PeerSettleWait", wait));
+        var running = first.Services.GetRequiredService<BudgetLedger>();
+        var asked = second.Services.GetRequiredService<BudgetLedger>();
+        var cluster = second.Services.GetRequiredService<LlmMeter.Gateway.Cluster.ClusterState>();
+        for (var i = 0; cluster.LiveInstances < 2 && i < 100; i++)
+        {
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+
+        Assert.True(cluster.LiveInstances >= 2);
+        var hold = (await running.TryReserveAsync(Ada, Guid.CreateVersion7(), Now, 1m, CancellationToken.None)).Reservation;
+        Assert.NotNull(hold);
+
+        // The first instance's request ends while the second one is being asked.
+        var settled = Task.Run(async () =>
+        {
+            await Task.Delay(300);
+            Assert.True(await running.TrySettleAsync(hold, 1m));
+        }, TestContext.Current.CancellationToken);
+        var denial = (await asked.TryReserveAsync(Ada, Guid.CreateVersion7(), Now, 0.1m, CancellationToken.None)).Denial;
+        await settled;
+
+        Assert.NotNull(denial);
+        Assert.Equal(final, denial.IsExhausted);
+    }
 }

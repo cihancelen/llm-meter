@@ -68,6 +68,7 @@ public sealed class BudgetLedger(
     IDbContextFactory<MeterDbContext> dbFactory,
     ClusterState cluster,
     IOptions<ProxyOptions> proxyOptions,
+    IOptions<ClusterOptions> clusterOptions,
     ILogger<BudgetLedger> logger)
 {
     /// <summary>How long a reservation may wait for the database before the request is treated as undecidable.</summary>
@@ -105,6 +106,15 @@ public sealed class BudgetLedger(
         if (result.Denial is { IsExhausted: false })
         {
             await SettleFinishedAsync(owner.AppId, cancellationToken);
+            result = await ReserveOnceAsync(owner, requestId, now, estimateUsd, cancellationToken);
+        }
+
+        // A request that finished on another instance is settled by that instance, normally within milliseconds. One
+        // short wait lets that happen, so the answer is the final one instead of "try again" followed by a refusal.
+        var wait = clusterOptions.Value.PeerSettleWait;
+        if (result.Denial is { IsExhausted: false } && cluster.LiveInstances > 1 && wait > TimeSpan.Zero)
+        {
+            await Task.Delay(wait, cancellationToken);
             result = await ReserveOnceAsync(owner, requestId, now, estimateUsd, cancellationToken);
         }
 

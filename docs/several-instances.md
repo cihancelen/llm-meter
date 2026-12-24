@@ -23,6 +23,7 @@ put them behind your load balancer. Instances that start together take turns wit
 |---|---|---|
 | `Cluster__SyncInterval` | 00:00:02 | How often each instance reports to the others, reloads apps and budgets changed elsewhere, and, if it leads, runs the jobs that must run once |
 | `Cluster__InstanceTimeout` | 00:00:15 | After this long without a report an instance counts as gone. At least three times the sync interval |
+| `Cluster__PeerSettleWait` | 00:00:00.025 | How long a request waits, once, before it is told that a budget is filled by requests still running, so that one that just finished on another instance is settled first. Only with more than one instance. Zero turns it off |
 
 ## What holds across instances
 
@@ -43,7 +44,7 @@ put them behind your load balancer. Instances that start together take turns wit
 |---|---|
 | **Rate limit** (`Proxy__RequestsPerMinutePerApp`) | Each instance allows `ceil(limit / N)` per minute and app, where N is the number of instances that reported within the instance timeout. Together they admit at most N − 1 requests more than the limit. An app that the load balancer sends to fewer instances gets less: through one instance only, `ceil(limit / N)`. When N changes, each instance starts a new window, so for one minute up to about twice the limit can pass. An instance that stopped is still counted for up to the instance timeout |
 | **Changes to apps** (new or revoked keys, names, the stream usage setting) | Reach the other instances within one sync interval, 2 seconds by default. A revoked key keeps working on them until then |
-| **Finished requests on another instance** | A request's hold that covers its cost is settled by the background writer, normally within milliseconds of the response. Until then, a request on another instance that only this hold keeps out is refused as `budget_reserved` with `x-should-retry: true` and `Retry-After: 2`, and its retry sees the settled spend. On the instance that ran the finished request, the refusal settles it first and answers `budget_exceeded` right away. The dashboard shows such a hold as reserved for those milliseconds |
+| **Finished requests on another instance** | A request's hold that covers its cost is settled by the background writer, normally within milliseconds of the response. A request on another instance that only this hold keeps out waits for that once, for `Cluster__PeerSettleWait`, and is then answered `budget_exceeded` as well. Only if the writer takes longer than the wait is it refused as `budget_reserved` with `x-should-retry: true` and `Retry-After: 2`, and its retry sees the settled spend. A budget that really is filled by running requests is answered after the same wait. On the instance that ran the finished request, the refusal settles it first and answers `budget_exceeded` right away. The dashboard shows such a hold as reserved for those milliseconds |
 | **Capacity held by a crashed instance** | Its holds block their share of a budget until the leader charges them, within the instance timeout plus one sync interval |
 
 ## What stays per instance
