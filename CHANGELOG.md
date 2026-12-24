@@ -25,7 +25,7 @@ versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor 
 
 - The demo traffic uses Perplexity's Agent API instead of Sonar.
 - Spend and budget reservations are kept in Postgres instead of in memory. Every metered request now makes one
-  round trip to the database before it is forwarded, about 0.6 ms more per request on one machine. Without the
+  round trip to the database before it is forwarded, about 0.9 ms more per request on one machine. Without the
   database, requests that a budget applies to are refused with `503 budget_unavailable`; the others still go through.
   Upgrading carries this month's spend over.
 - `Proxy__RequestsPerMinutePerApp` is now divided between the instances that are running.

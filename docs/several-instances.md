@@ -68,12 +68,14 @@ its hold makes a second one after its response. Holds that cover the cost are se
 writer.
 
 Measured on one laptop with Postgres in Docker on the same machine and the mock provider, which answers in about
-6.5 ms, with `ab` sending 3,000 sequential requests and 20,000 requests 32 at a time, all for one user with a budget:
+6 ms, with `ab` sending 3,000 sequential requests and 20,000 requests 32 at a time, all for one user with a budget.
+Each figure is the mean of three runs, and the overhead is the difference to the same run sent straight to the mock
+provider:
 
 | | Budgets in memory, one instance | Budgets in Postgres |
 |---|---|---|
-| Overhead per sequential request | 0.3 ms | 0.9 ms |
-| 32 in parallel, one budget subject | 3,700 requests/s, 0.5 ms overhead | 3,000 requests/s, 2.2 ms overhead |
+| Overhead per sequential request | 0.1 ms | 1.0 ms |
+| 32 in parallel, one budget subject | 3,700 requests/s, 1.0 ms overhead | 2,700 requests/s, 4.4 ms overhead |
 
 Requests under the same balance queue on its lock, so the second row is the worst case for one user or one app
 budget. With the database on another machine, add its network round trip to every request.
