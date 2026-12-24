@@ -18,6 +18,8 @@ versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor 
   for all of them together, the rate limit is shared out between them, and changes to apps reach every instance
   within two seconds. See [docs/several-instances.md](docs/several-instances.md) for what is exact and what is not.
   `scripts/cluster.sh` runs two instances behind nginx to try it.
+- `Proxy__WhenBudgetsUnavailable=Allow` forwards requests under a budget while the database cannot be reached,
+  instead of refusing them. Their cost is counted once it is back.
 
 ### Changed
 

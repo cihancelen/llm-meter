@@ -2,7 +2,9 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using LlmMeter.Gateway.Cluster;
 using LlmMeter.Gateway.Data;
+using LlmMeter.Gateway.Proxy;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -58,9 +60,15 @@ public readonly record struct SpendDelta(SpendOwner Owner, DateOnly Day, DateOnl
 /// disappear.
 ///
 /// The budgets themselves are also kept in memory, for one purpose: if Postgres cannot be reached, requests that no
-/// budget applies to still go through, and the others are refused.
+/// budget applies to still go through, and the others are refused, unless
+/// <see cref="ProxyOptions.WhenBudgetsUnavailable"/> lets them through unchecked.
 /// </remarks>
-public sealed class BudgetLedger(NpgsqlDataSource database, IDbContextFactory<MeterDbContext> dbFactory, ClusterState cluster, ILogger<BudgetLedger> logger)
+public sealed class BudgetLedger(
+    NpgsqlDataSource database,
+    IDbContextFactory<MeterDbContext> dbFactory,
+    ClusterState cluster,
+    IOptions<ProxyOptions> proxyOptions,
+    ILogger<BudgetLedger> logger)
 {
     /// <summary>How long a reservation may wait for the database before the request is treated as undecidable.</summary>
     public static readonly TimeSpan DatabaseTimeout = TimeSpan.FromSeconds(3);
@@ -186,6 +194,12 @@ public sealed class BudgetLedger(NpgsqlDataSource database, IDbContextFactory<Me
         {
             if (!ApplicableBudgets(owner).Any())
             {
+                return ReserveResult.AdmittedWithoutHold;
+            }
+
+            if (proxyOptions.Value.WhenBudgetsUnavailable == BudgetOutagePolicy.Allow)
+            {
+                logger.LogWarning("Budgets could not be checked, and a request went through unchecked as configured: {Error}", exception.Message);
                 return ReserveResult.AdmittedWithoutHold;
             }
 

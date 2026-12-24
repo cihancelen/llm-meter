@@ -56,7 +56,8 @@ put them behind your load balancer. Instances that start together take turns wit
 - **Shutdown.** Each instance drains its own running requests (`Proxy__ShutdownDrain`).
 - **Google access tokens**, and the warning about prices that were checked too long ago, which each instance logs.
 - **When Postgres cannot be reached**, each instance decides alone: requests that no budget applies to go through,
-  as before, and the others are refused with `503 budget_unavailable` and `x-should-retry: true`. Wrong admin keys
+  as before, and the others are refused with `503 budget_unavailable` and `x-should-retry: true`, or forwarded
+  unchecked if `Proxy__WhenBudgetsUnavailable=Allow`. Wrong admin keys
   are then counted on this instance only.
 
 ## Cost

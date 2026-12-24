@@ -8,6 +8,16 @@ public sealed class UpstreamOptions
     public string? ApiKey { get; init; }
 }
 
+/// <summary>What happens to a request that a budget applies to while the database cannot be asked.</summary>
+public enum BudgetOutagePolicy
+{
+    /// <summary>Refuse it with 503, so that no budget can be overspent.</summary>
+    Refuse,
+
+    /// <summary>Forward it without checking. Its cost is counted once the database is back, so budgets can be overspent meanwhile.</summary>
+    Allow,
+}
+
 public sealed class ProxyOptions
 {
     public const string Section = "Proxy";
@@ -33,6 +43,13 @@ public sealed class ProxyOptions
     /// is on everywhere except in Development.
     /// </summary>
     public bool? RejectUnpricedModels { get; set; }
+
+    /// <summary>
+    /// Whether requests under a budget are refused or forwarded while Postgres cannot be reached. Refusing keeps
+    /// every budget; allowing keeps the application running and lets budgets be overspent for as long as the
+    /// outage lasts.
+    /// </summary>
+    public BudgetOutagePolicy WhenBudgetsUnavailable { get; init; } = BudgetOutagePolicy.Refuse;
 
     /// <summary>How long the provider may stay silent. Non-streaming answers can take minutes.</summary>
     public TimeSpan UpstreamIdleTimeout { get; init; } = TimeSpan.FromMinutes(10);

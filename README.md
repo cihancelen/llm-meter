@@ -139,6 +139,7 @@ Some details of Google's JavaScript SDK matter here:
 | `Proxy__Google__Location` | global | `global`, `us`, `eu` or a region |
 | `Proxy__RequestsPerMinutePerApp` | 600 | Rate limit for each app, shared out between the instances |
 | `Proxy__RejectUnpricedModels` | true, but false in Development | Refuse models that have no known price |
+| `Proxy__WhenBudgetsUnavailable` | Refuse | What happens to requests under a budget while Postgres cannot be reached: `Refuse` answers `503 budget_unavailable`, `Allow` forwards them unchecked and counts their cost once the database is back, so budgets can be overspent during the outage |
 | `Proxy__MaxReservedOutputTokens` | 2000 | Most output tokens a running request reserves in a budget, per model call for agent runs |
 | `Proxy__MaxReservedAgentSteps` | 10 | Most steps of a Perplexity Agent API run that its budget reservation counts |
 | `Proxy__UpstreamIdleTimeout` | 00:10:00 | How long a provider may stay silent |

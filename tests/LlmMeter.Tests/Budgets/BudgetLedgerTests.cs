@@ -237,4 +237,31 @@ public sealed class BudgetLedgerTests(TestEnvironment environment) : IAsyncLifet
             await db.Database.ExecuteSqlRawAsync("ALTER FUNCTION meter_reserve_away RENAME TO meter_reserve");
         }
     }
+
+    [Fact]
+    public async Task Without_the_database_budgeted_requests_go_through_unchecked_when_configured_so()
+    {
+        await SetBudgetsAsync(Limit(1m, subject: "ada"));
+        await using var lenient = environment.StartGateway(_gateway.Database, b => b
+            .UseSetting("Proxy:WhenBudgetsUnavailable", "Allow")
+            .UseSetting("Cluster:SyncInterval", "01:00:00").UseSetting("Cluster:InstanceTimeout", "03:00:00"));
+        var ledger = lenient.Services.GetRequiredService<BudgetLedger>();
+        await ledger.ReloadBudgetsAsync(CancellationToken.None);
+        await using (var db = await DbAsync())
+        {
+            await db.Database.ExecuteSqlRawAsync("ALTER FUNCTION meter_reserve RENAME TO meter_reserve_away");
+        }
+
+        try
+        {
+            var ada = await ledger.TryReserveAsync(Ada, Guid.CreateVersion7(), Now, 0.1m, CancellationToken.None);
+
+            Assert.Equal((null, null, false), (ada.Reservation, ada.Denial, ada.Unavailable));
+        }
+        finally
+        {
+            await using var db = await DbAsync();
+            await db.Database.ExecuteSqlRawAsync("ALTER FUNCTION meter_reserve_away RENAME TO meter_reserve");
+        }
+    }
 }
